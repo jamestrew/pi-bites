@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { stripFrontmatter, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  CustomEditor,
+  sessionEntryToContextMessages,
+  stripFrontmatter,
+  type ExtensionUIContext,
+  type ExtensionAPI,
+} from "@earendil-works/pi-coding-agent";
 import { registerDollarAutocomplete } from "./autocomplete.js";
 import { appendInlineContext, stripInlineContext } from "./context.js";
 import { expandMention, formatExpansion, parseAtMentions } from "./files.js";
@@ -54,6 +60,44 @@ export default function registerInlineReferences(
   pi.registerMarkdownTransformer((markdown, context) =>
     context.messageType === "user" ? stripInlineContext(markdown) : markdown,
   );
+  let editorFactory: ReturnType<ExtensionUIContext["getEditorComponent"]>;
+  pi.on("session_start", (event, ctx) => {
+    if (!ctx.hasUI) return;
+    const current = ctx.ui.getEditorComponent();
+    if (editorFactory && current === editorFactory) return;
+    // Replacement/reload loads history before extension startup; changing editors drops it.
+    const history =
+      event.reason === "startup"
+        ? []
+        : ctx.sessionManager
+            .buildContextEntries()
+            .flatMap(sessionEntryToContextMessages)
+            .flatMap((message) => {
+              if (message.role !== "user") return [];
+              const content = message.content;
+              return [
+                typeof content === "string"
+                  ? content
+                  : content
+                      .filter((part) => part.type === "text")
+                      .map((part) => part.text)
+                      .join(""),
+              ];
+            });
+    editorFactory = (tui, theme, keybindings) => {
+      const editor = current
+        ? current(tui, theme, keybindings)
+        : new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+      // Tree/fork restoration and replayed history bypass the input event.
+      const setText = editor.setText.bind(editor);
+      editor.setText = (text) => setText(stripInlineContext(text));
+      const addToHistory = editor.addToHistory?.bind(editor);
+      if (addToHistory) editor.addToHistory = (text) => addToHistory(stripInlineContext(text));
+      for (const text of history) editor.addToHistory?.(text);
+      return editor;
+    };
+    ctx.ui.setEditorComponent(editorFactory);
+  });
   const lastInjected = new Map<string, string>();
   const clear = () => lastInjected.clear();
   pi.on("session_start", clear);

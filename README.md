@@ -19,8 +19,8 @@ A small collection of personal extensions for the pi coding agent.
 - **Inline context** — `$` completion for `$skill:name` and `$prompt:name`;
   `@path` inlines file contents or directory listings. Context loads without
   expanding the visible prompt. Attachments follow your text in the same user
-  message, including steering, follow-up, and extension-origin input. The chat transcript hides them;
-  raw sessions, exports, and editable history retain them.
+  message, including steering, follow-up, and extension-origin input. Chat and
+  editable history hide attachments; raw sessions and exports retain them.
 - **`/usage` and `/context`** — session cost/token statistics and a breakdown of
   the active context window.
 - **FFF-powered `@` file search** — fuzzy workspace file ranking, with Pi's

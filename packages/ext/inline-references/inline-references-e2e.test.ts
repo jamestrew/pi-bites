@@ -20,6 +20,7 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSession,
+  type ExtensionUIContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -28,6 +29,8 @@ import registerInlineReferences from "./index.js";
 import registerBites from "../index.js";
 import registerAutoMode from "../automode/index.js";
 import { EXTENSION_NAMES } from "../config.js";
+
+type EditorFactory = NonNullable<ReturnType<ExtensionUIContext["getEditorComponent"]>>;
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -67,7 +70,7 @@ function response(
 
 async function fixture(
   tools: ToolDefinition[] = [],
-  options: { assembled?: boolean; reviewer?: boolean } = {},
+  options: { assembled?: boolean; reviewer?: boolean; uiContext?: ExtensionUIContext } = {},
 ) {
   const { assembled = false } = options;
   const cwd = mkdtempSync(join(tmpdir(), "inline-references-e2e-"));
@@ -218,7 +221,10 @@ async function fixture(
     session.dispose();
   });
   const errors: unknown[] = [];
-  await session.bindExtensions({ onError: (error) => errors.push(error) });
+  await session.bindExtensions({
+    onError: (error) => errors.push(error),
+    uiContext: options.uiContext,
+  });
   const requests: Context["messages"][] = [];
   session.agent.streamFunction = (model, context) => {
     requests.push(structuredClone(context.messages));
@@ -288,6 +294,52 @@ test("renders only the original user text while retaining attached context", asy
   expect(rendered).not.toContain("SKILL_BODY_FIXTURE");
   expect(rendered).not.toContain("PROMPT_BODY_FIXTURE");
   expect(rendered).not.toContain("pi-bites-inline-context");
+});
+
+test("restores clean tree input and history without changing stored or model-facing attachments", async () => {
+  const editor = {
+    text: "",
+    history: [] as string[],
+    setText(text: string) {
+      this.text = text;
+    },
+    addToHistory(text: string) {
+      this.history.push(text);
+    },
+  };
+  let factory: EditorFactory = () => editor as unknown as ReturnType<EditorFactory>;
+  const uiContext = {
+    notify: vi.fn(),
+    addAutocompleteProvider: vi.fn(),
+    getEditorComponent: () => factory,
+    setEditorComponent: (next: EditorFactory) => {
+      factory = next;
+    },
+  } as unknown as ExtensionUIContext;
+  const { session, cwd, requests, errors } = await fixture([], { uiContext });
+  await session.prompt(prompt);
+  const stored = persistedUserText(session);
+  const userEntry = session.sessionManager
+    .getBranch()
+    .find((entry) => entry.type === "message" && entry.message.role === "user")!;
+
+  const restored = await session.navigateTree(userEntry.id, { summarize: false });
+  const activeEditor = factory(...([] as unknown as Parameters<EditorFactory>));
+  activeEditor.setText(restored.editorText!);
+  activeEditor.addToHistory?.(stored);
+  expect(editor.text).toBe(prompt);
+  expect(editor.history).toEqual([prompt]);
+  expectAttached(userText(requests[0]!));
+  expectAttached(stored);
+  expect(session.sessionManager.getEntry(userEntry.id)).toMatchObject({
+    message: { content: expect.arrayContaining([expect.objectContaining({ text: stored })]) },
+  });
+
+  writeFileSync(join(cwd, "context.txt"), "UPDATED_FILE_BODY_FIXTURE");
+  await session.prompt(editor.text + "\nExplain the result.");
+  expect(persistedUserText(session)).toContain("UPDATED_FILE_BODY_FIXTURE");
+  expect(userText(requests.at(-1)!)).toContain("UPDATED_FILE_BODY_FIXTURE");
+  expect(errors).toEqual([]);
 });
 
 test.each(["steer", "followUp"] as const)(
