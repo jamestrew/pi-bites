@@ -73,8 +73,8 @@ async function loadExtension(
   const registerBitesCommands = vi.fn();
   vi.doMock("./config.js", () => ({
     loadConfig,
-    registerBitesCommands,
   }));
+  vi.doMock("./config-ui.js", () => ({ registerBitesCommands }));
 
   const originalArgv = process.argv;
   process.argv = [originalArgv[0] ?? "bun", originalArgv[1] ?? "pi", ...(options.argv ?? [])];

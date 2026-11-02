@@ -69,8 +69,15 @@ To use normal Pi tools instead of Codex-shaped tools, add
 `"codexAdapter"` to `disable`.
 
 See the [configuration schema](pi-bites.schema.json) for all options and extension
-names. `/bites:list`, `/bites:off <name>`, and `/bites:on <name>` manage extensions;
-changes take effect on the next launch.
+names. Use `/bites` to edit models, settings, and extension toggles interactively.
+Choose global or project scope; project fields override global fields. Reset removes
+an override, exposing the inherited or built-in value. Model choices are searchable;
+subagent choices respect the session's model scope. Rules and provider lists use a
+JSON editor. Edits save immediately. On close, choose whether to apply them by
+reloading once Pi is idle, or defer until a later `/reload`. Reloading stops running
+and queued subagents; the confirmation warns before applying.
+Extension disable lists are unioned: to re-enable an extension disabled in both
+scopes, enable it in both.
 
 ### Code Mode sessions
 
@@ -106,7 +113,7 @@ fields individually; omitted fields inherit global settings, then built-in behav
 Explicit model/effort requests override configured defaults, then role policy
 applies. All choices must respect the owning root session's authenticated model
 scope; empty Pi scope permits all authenticated models. `scopeModels` is retired,
-not an opt-out. There is no `/agents` settings UI or settings writer.
+not an opt-out. Configure these defaults with `/bites`.
 
 Settings are re-read on session start and `/reload`. Removing an effective setting
 restores its built-in behavior on the next load; removing a project override exposes

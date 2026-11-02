@@ -1,12 +1,4 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -278,253 +270,100 @@ describe("loadConfig", () => {
   });
 });
 
-describe("bites commands", () => {
-  describe("safe mutation", () => {
-    let project: string;
-    let globalPath: string;
-    let projectPath: string;
-    let commands: Map<string, { handler(args: string, ctx: unknown): Promise<void> }>;
-    let notify: ReturnType<typeof vi.fn>;
+describe("config editing", () => {
+  let project: string;
+  let globalPath: string;
+  let projectPath: string;
 
-    beforeEach(async () => {
-      project = mkdtempSync(join(tmpdir(), "pi-bites-project-"));
-      agentDir = mkdtempSync(join(tmpdir(), "pi-bites-agent-"));
-      globalPath = join(agentDir, "pi-bites.json");
-      projectPath = join(project, ".pi", "pi-bites.json");
-      mkdirSync(join(project, ".pi"));
-      commands = new Map();
-      notify = vi.fn();
-      const { registerBitesCommands } = await import("./config.js");
-      registerBitesCommands({
-        registerCommand: (name: string, command: Parameters<typeof commands.set>[1]) =>
-          commands.set(name, command),
-      } as never);
-    });
-
-    afterEach(() => {
-      rmSync(project, { recursive: true, force: true });
-    });
-
-    test("refuses to overwrite malformed global config when no project config exists", async () => {
-      const bytes = "{ invalid JSON containing user settings";
-      writeFileSync(globalPath, bytes);
-
-      await commands.get("bites:off")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(readFileSync(globalPath, "utf8")).toBe(bytes);
-      expect(existsSync(projectPath)).toBe(false);
-      expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(globalPath), "error");
-    });
-
-    for (const command of ["bites:off", "bites:on"]) {
-      for (const scope of ["global", "project"]) {
-        test.each([
-          ["malformed JSON", "{ invalid JSON containing user settings"],
-          ["invalid schema", '{"smallModel":{"thinking":"invalid"},"disable":["view"]}'],
-          ["non-object JSON", "[]"],
-        ])(`${command} refuses ${scope} %s without writing either scope`, async (_label, bytes) => {
-          const invalidPath = scope === "global" ? globalPath : projectPath;
-          const otherPath = scope === "global" ? projectPath : globalPath;
-          const otherBytes = command === "bites:on" ? '{"disable":["view"]}' : '{"custom":true}';
-          writeFileSync(invalidPath, bytes);
-          writeFileSync(otherPath, otherBytes);
-
-          await commands.get(command)!.handler("view", { cwd: project, ui: { notify } });
-
-          expect(readFileSync(invalidPath, "utf8")).toBe(bytes);
-          expect(readFileSync(otherPath, "utf8")).toBe(otherBytes);
-          expect(notify).toHaveBeenCalledExactlyOnceWith(
-            expect.stringContaining(invalidPath),
-            "error",
-          );
-        });
-      }
-    }
-
-    test("refuses unreadable config before enabling in either scope", async () => {
-      const bytes = '{"disable":["view"]}';
-      writeFileSync(globalPath, bytes);
-      mkdirSync(projectPath);
-
-      await commands.get("bites:on")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(readFileSync(globalPath, "utf8")).toBe(bytes);
-      expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(projectPath), "error");
-    });
-
-    test("keeps scope union and unrelated settings through no-op and two-file enable", async () => {
-      const global = {
-        disable: ["view", "notifications"],
-        smallModel: { model: "provider/model", custom: 42 },
-        custom: { keep: true },
-      };
-      const local = { disable: ["view"], statusline: { command: "echo status" }, extra: [1, 2] };
-      const globalBytes = JSON.stringify(global);
-      const projectBytes = JSON.stringify(local);
-      writeFileSync(globalPath, globalBytes);
-      writeFileSync(projectPath, projectBytes);
-
-      await commands.get("bites:off")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(notify).toHaveBeenLastCalledWith(
-        '"view" is already disabled (global + project).',
-        "warning",
-      );
-      expect(readFileSync(globalPath, "utf8")).toBe(globalBytes);
-      expect(readFileSync(projectPath, "utf8")).toBe(projectBytes);
-
-      await commands.get("bites:on")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(JSON.parse(readFileSync(globalPath, "utf8"))).toEqual({
-        ...global,
-        disable: ["notifications"],
-      });
-      expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
-        statusline: { command: "echo status" },
-        extra: [1, 2],
-      });
-      expect(notify).toHaveBeenLastCalledWith('"view" enabled.\nRestart pi to apply.', "info");
-    });
-
-    test("does not create missing files for an already enabled extension", async () => {
-      await commands.get("bites:on")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(existsSync(globalPath)).toBe(false);
-      expect(existsSync(projectPath)).toBe(false);
-      expect(notify).toHaveBeenCalledExactlyOnceWith('"view" is already enabled.', "warning");
-    });
-
-    test("disables in an existing project config without changing other settings or global config", async () => {
-      const globalBytes = '{"disable":["notifications"],"custom":true}';
-      writeFileSync(globalPath, globalBytes);
-      writeFileSync(projectPath, '{"statusline":{"command":"echo status"},"custom":42}');
-
-      await commands.get("bites:off")!.handler("view", { cwd: project, ui: { notify } });
-
-      expect(readFileSync(globalPath, "utf8")).toBe(globalBytes);
-      expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
-        statusline: { command: "echo status" },
-        custom: 42,
-        disable: ["view"],
-      });
-      expect(notify).toHaveBeenCalledExactlyOnceWith(
-        '"view" disabled in project config.\nRestart pi to apply.',
-        "info",
-      );
-    });
-
-    test.skipIf(process.getuid?.() === 0)(
-      "reports write failure without reporting enable success",
-      async () => {
-        const bytes = '{"disable":["view"]}';
-        writeFileSync(globalPath, bytes);
-        writeFileSync(projectPath, bytes);
-        chmodSync(projectPath, 0o400);
-        try {
-          await commands.get("bites:on")!.handler("view", { cwd: project, ui: { notify } });
-
-          expect(readFileSync(projectPath, "utf8")).toBe(bytes);
-          expect(notify).toHaveBeenCalledExactlyOnceWith(
-            expect.stringContaining(projectPath),
-            "error",
-          );
-        } finally {
-          chmodSync(projectPath, 0o600);
-        }
-      },
-    );
-  });
-
-  test("lists one skill/prompt extension and re-enables legacy disables in both scopes", async () => {
-    const project = mkdtempSync(join(tmpdir(), "pi-bites-project-"));
+  beforeEach(() => {
+    project = mkdtempSync(join(tmpdir(), "pi-bites-project-"));
     agentDir = mkdtempSync(join(tmpdir(), "pi-bites-agent-"));
-    const globalPath = join(agentDir, "pi-bites.json");
-    const projectPath = join(project, ".pi", "pi-bites.json");
+    globalPath = join(agentDir, "pi-bites.json");
+    projectPath = join(project, ".pi", "pi-bites.json");
     mkdirSync(join(project, ".pi"));
-    writeFileSync(globalPath, JSON.stringify({ disable: ["inlineReferences", "notifications"] }));
-    writeFileSync(projectPath, JSON.stringify({ disable: ["slashSkillAutocomplete"] }));
-    const commands = new Map<
-      string,
-      {
-        handler(args: string, ctx: unknown): Promise<void>;
-        getArgumentCompletions?: (prefix: string) => Array<{ value: string }>;
-      }
-    >();
-    const notify = vi.fn();
-    const ctx = { cwd: project, ui: { notify } };
-    const { loadConfig, parseBitesConfig, registerBitesCommands } = await import("./config.js");
-    registerBitesCommands({
-      registerCommand: (name: string, command: Parameters<typeof commands.set>[1]) =>
-        commands.set(name, command),
-    } as never);
-
-    try {
-      expect(
-        parseBitesConfig({
-          disable: ["inlineReferences", "slashSkillAutocomplete", "skillPromptReferences"],
-        })?.disable,
-      ).toEqual(["skillPromptReferences"]);
-      expect(parseBitesConfig({ disable: ["inlineReferences", "unknown"] })).toBeUndefined();
-      expect(loadConfig(project).disable).toEqual(["skillPromptReferences", "notifications"]);
-      await commands.get("bites:list")!.handler("", ctx);
-      const listing = notify.mock.calls.at(-1)![0];
-      expect(listing).toContain(
-        "✗  skillPromptReferences  (global + project) — $skill:name / $prompt:name",
-      );
-      expect(listing).toContain("✓  atMentionContext — @path");
-      expect(listing).not.toMatch(/inlineReferences|slashSkillAutocomplete/);
-      const completions = commands.get("bites:off")!.getArgumentCompletions!("").map(
-        (item) => item.value,
-      );
-      expect(completions).toContain("skillPromptReferences");
-      expect(completions).not.toContain("inlineReferences");
-      expect(completions).not.toContain("slashSkillAutocomplete");
-
-      await commands.get("bites:on")!.handler("skillPromptReferences", ctx);
-      expect(loadConfig(project).disable).toEqual(["notifications"]);
-      expect(JSON.parse(readFileSync(globalPath, "utf8"))).toEqual({ disable: ["notifications"] });
-      expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({});
-      await commands.get("bites:off")!.handler("skillPromptReferences", ctx);
-      expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
-        disable: ["skillPromptReferences"],
-      });
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
   });
 
-  test("list, disable, and enable codexAdapter across config reloads", async () => {
-    const project = mkdtempSync(join(tmpdir(), "pi-bites-project-"));
-    agentDir = mkdtempSync(join(tmpdir(), "pi-bites-agent-"));
-    const commands = new Map<string, { handler(args: string, ctx: unknown): Promise<void> }>();
-    const notifications: string[] = [];
-    const ctx = {
-      cwd: project,
-      ui: { notify: (message: string) => notifications.push(message) },
-    };
-    const { loadConfig, registerBitesCommands } = await import("./config.js");
-    registerBitesCommands({
-      registerCommand: (
-        name: string,
-        command: { handler(args: string, ctx: unknown): Promise<void> },
-      ) => commands.set(name, command),
-    } as never);
+  afterEach(() => rmSync(project, { recursive: true, force: true }));
 
-    await commands.get("bites:list")!.handler("", ctx);
-    expect(notifications.at(-1)).toContain("✓  codexAdapter");
+  test.each(["global", "project"] as const)(
+    "refuses invalid %s config without writing either file",
+    async (scope) => {
+      const { setConfigValue } = await import("./config.js");
+      for (const bytes of ["{ invalid JSON", "[]", '{"smallModel":{"thinking":"invalid"}}']) {
+        const invalidPath = scope === "global" ? globalPath : projectPath;
+        const otherPath = scope === "global" ? projectPath : globalPath;
+        writeFileSync(invalidPath, bytes);
+        writeFileSync(otherPath, '{"custom":true}');
+        expect(() => setConfigValue(project, "project", "smallModel", "thinking", "high")).toThrow(
+          invalidPath,
+        );
+        expect(readFileSync(invalidPath, "utf8")).toBe(bytes);
+        expect(readFileSync(otherPath, "utf8")).toBe('{"custom":true}');
+      }
+    },
+  );
 
-    await commands.get("bites:off")!.handler("codexAdapter", ctx);
-    expect(loadConfig(project).disable).toContain("codexAdapter");
-    expect(JSON.parse(readFileSync(join(agentDir, "pi-bites.json"), "utf8"))).toMatchObject({
-      disable: ["codexAdapter"],
+  test("edits one scope, preserves unknown settings, and resets to inherited values", async () => {
+    const { loadConfig, setConfigValue } = await import("./config.js");
+    const global = { subagents: { defaultModel: "provider/global", maxConcurrent: 8 } };
+    writeFileSync(globalPath, JSON.stringify(global));
+    writeFileSync(projectPath, JSON.stringify({ custom: true, subagents: { custom: 42 } }));
+    expect(
+      setConfigValue(project, "project", "subagents", "defaultModel", "provider/project"),
+    ).toBe(true);
+    expect(loadConfig(project).subagents?.defaultModel).toBe("provider/project");
+    expect(setConfigValue(project, "project", "subagents", "defaultModel", undefined)).toBe(true);
+    expect(loadConfig(project).subagents?.defaultModel).toBe("provider/global");
+    expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
+      custom: true,
+      subagents: { custom: 42 },
     });
+    expect(JSON.parse(readFileSync(globalPath, "utf8"))).toEqual(global);
+    // Read the current file for each edit, not a stale UI snapshot.
+    writeFileSync(projectPath, '{"external":true}');
+    setConfigValue(project, "project", "subagents", "fleetView", false);
+    expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
+      external: true,
+      subagents: { fleetView: false },
+    });
+  });
 
-    await commands.get("bites:on")!.handler("codexAdapter", ctx);
-    expect(loadConfig(project).disable).toBeUndefined();
-    expect(JSON.parse(readFileSync(join(agentDir, "pi-bites.json"), "utf8"))).not.toHaveProperty(
-      "disable",
-    );
+  test("validates values before writing and does not create files for a no-op", async () => {
+    const { setConfigValue } = await import("./config.js");
+    expect(setConfigValue(project, "project", "subagents", "maxDepth", undefined)).toBe(false);
+    expect(existsSync(projectPath)).toBe(false);
+    expect(() => setConfigValue(project, "project", "subagents", "maxConcurrent", 0)).toThrow();
+    expect(() => setConfigValue(project, "project", "subagents", "__proto__", {})).toThrow();
+    expect(existsSync(projectPath)).toBe(false);
+    setConfigValue(project, "project", "notifications", "command", "");
+    expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({
+      notifications: { command: "" },
+    });
+  });
 
-    rmSync(project, { recursive: true, force: true });
+  test("toggles only the selected scope and preserves union semantics and legacy aliases", async () => {
+    const { loadConfig, setConfigValue } = await import("./config.js");
+    writeFileSync(globalPath, '{"disable":["inlineReferences","notifications"]}');
+    writeFileSync(projectPath, '{"disable":["slashSkillAutocomplete"]}');
+    setConfigValue(project, "project", "disable", "skillPromptReferences", false);
+    expect(loadConfig(project).disable).toEqual(["skillPromptReferences", "notifications"]);
+    setConfigValue(project, "global", "disable", "skillPromptReferences", false);
+    expect(loadConfig(project).disable).toEqual(["notifications"]);
+    setConfigValue(project, "project", "disable", "codexAdapter", true);
+    expect(loadConfig(project).disable).toEqual(["notifications", "codexAdapter"]);
+    setConfigValue(project, "project", "disable", "codexAdapter", false);
+    expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({});
+  });
+
+  test("reports unreadable config and write failures", async () => {
+    const { setConfigValue } = await import("./config.js");
+    mkdirSync(projectPath);
+    expect(() => setConfigValue(project, "global", "disable", "view", true)).toThrow(projectPath);
+    expect(existsSync(globalPath)).toBe(false);
+    rmSync(projectPath, { recursive: true });
+    // An agent directory that is a file makes creating the global config fail.
+    rmSync(agentDir, { recursive: true });
+    writeFileSync(agentDir, "not a directory");
+    expect(() => setConfigValue(project, "global", "disable", "view", true)).toThrow();
   });
 });

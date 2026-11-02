@@ -41,13 +41,14 @@
  * suppresses it in every project.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
+
+import { DEFAULT_SMALL_MODEL, DEFAULT_SMALL_MODEL_THINKING } from "./small-model.js";
 
 export type OneOrMany<T> = T | T[];
 export const BASH_GATE_MODES = ["auto", "strict", "yolo"] as const;
@@ -80,11 +81,6 @@ export const EXTENSION_NAMES = [
 
 export type ExtensionName = (typeof EXTENSION_NAMES)[number];
 
-const EXTENSION_DESCRIPTIONS: Partial<Record<ExtensionName, string>> = {
-  skillPromptReferences: "$skill:name / $prompt:name completion and context loading",
-  atMentionContext: "@path file contents / directory listings",
-};
-
 const THINKING_LEVELS = [
   "minimal",
   "low",
@@ -99,13 +95,13 @@ const SmallModelSchema = Type.Object({
   model: Type.Optional(
     Type.String({
       description: "Cheap model for lightweight internal tasks, as provider/model-id.",
-      default: "github-copilot/gpt-6-luna",
+      default: DEFAULT_SMALL_MODEL,
     }),
   ),
   thinking: Type.Optional(
     Type.Enum(THINKING_LEVELS, {
       description: "Thinking level for lightweight internal tasks.",
-      default: "low",
+      default: DEFAULT_SMALL_MODEL_THINKING,
     }),
   ),
 });
@@ -357,120 +353,54 @@ function writeConfigFile(filePath: string, config: BitesConfig): void {
   writeFileSync(filePath, JSON.stringify(config, null, 2) + "\n", "utf-8");
 }
 
-function setExtensionDisabled(cwd: string, name: ExtensionName, disabled: boolean) {
-  const globalPath = join(getAgentDir(), "pi-bites.json");
-  const projectPath = join(cwd, CONFIG_DIR_NAME, "pi-bites.json");
-  // Validate both scopes before any write. Later write failures are not rolled back.
-  const files = [
-    { path: globalPath, scope: "global", config: readConfigFile(globalPath) },
-    { path: projectPath, scope: "project", config: readConfigFile(projectPath) },
-  ] as const;
-  const disablingFiles = files.filter((file) => file.config.disable?.includes(name));
-  const scope = disablingFiles.map((file) => file.scope).join(" + ");
-  const alreadyDisabled = disablingFiles.length > 0;
-  if (disabled === alreadyDisabled) return { changed: false, scope };
+export type ConfigScope = "global" | "project";
 
-  if (disabled) {
-    const target = existsSync(projectPath) ? files[1] : files[0];
-    target.config.disable = [...(target.config.disable ?? []), name];
-    writeConfigFile(target.path, target.config);
-    return { changed: true, scope: target.scope };
-  }
-
-  // Disable arrays are unioned, so enabling must remove the name from both scopes.
-  for (const file of disablingFiles) {
-    file.config.disable = (file.config.disable ?? []).filter((n) => n !== name);
-    if (file.config.disable.length === 0) delete file.config.disable;
-    writeConfigFile(file.path, file.config);
-  }
-  return { changed: true, scope };
+function configPaths(cwd: string): Record<ConfigScope, string> {
+  return {
+    global: join(getAgentDir(), "pi-bites.json"),
+    project: join(cwd, CONFIG_DIR_NAME, "pi-bites.json"),
+  };
 }
 
-// ---------------------------------------------------------------------------
-// /bites:on, /bites:off, /bites:list commands
-// ---------------------------------------------------------------------------
+/** Unlike the startup loader, editing must never silently discard invalid files. */
+export function readConfigScopes(cwd: string): Record<ConfigScope, BitesConfig> {
+  const paths = configPaths(cwd);
+  return { global: readConfigFile(paths.global), project: readConfigFile(paths.project) };
+}
 
-export function registerBitesCommands(pi: ExtensionAPI): void {
-  const globalPath = join(getAgentDir(), "pi-bites.json");
-
-  const completions = (prefix: string) =>
-    EXTENSION_NAMES.filter((n) => n.startsWith(prefix)).map((n) => ({ value: n, label: n }));
-
-  function validateName(
-    name: string,
-    ctx: { ui: { notify: (msg: string, type?: "error" | "info" | "warning") => void } },
-  ): name is ExtensionName {
-    if (!EXTENSION_NAMES.some((extensionName) => extensionName === name)) {
-      ctx.ui.notify(
-        `Unknown extension "${name}".\nValid names: ${EXTENSION_NAMES.join(", ")}`,
-        "error",
-      );
-      return false;
-    }
-    return true;
+/** Update one field in one scope; undefined removes an override. Preserve unrelated keys. */
+export function setConfigValue(
+  cwd: string,
+  scope: ConfigScope,
+  section: string,
+  key: string,
+  value: unknown,
+): boolean {
+  const config = readConfigScopes(cwd)[scope];
+  const before = JSON.stringify(config);
+  if (section === "disable") {
+    if (!EXTENSION_NAMES.some((name) => name === key) || typeof value !== "boolean")
+      throw new Error("Invalid extension toggle");
+    const names = new Set(config.disable ?? []);
+    if (value) names.add(key as ExtensionName);
+    else names.delete(key as ExtensionName);
+    if (names.size) config.disable = [...names];
+    else delete config.disable;
+  } else {
+    const schema = BitesConfigSchema.properties;
+    if (!Object.hasOwn(schema, section)) throw new Error("Unknown config section");
+    const sectionSchema = schema[section as keyof typeof schema];
+    if (!("properties" in sectionSchema) || !Object.hasOwn(sectionSchema.properties, key))
+      throw new Error("Unknown config field");
+    const record = config as Record<string, unknown>;
+    const fields = { ...(isRecord(record[section]) ? record[section] : {}) };
+    if (value === undefined) delete fields[key];
+    else fields[key] = value;
+    if (Object.keys(fields).length) record[section] = fields;
+    else delete record[section];
   }
-
-  for (const disabled of [true, false]) {
-    pi.registerCommand(disabled ? "bites:off" : "bites:on", {
-      description: disabled
-        ? "Disable an extension by name (takes effect on next launch)"
-        : "Re-enable a disabled extension by name (takes effect on next launch)",
-      getArgumentCompletions: completions,
-      handler: async (args, ctx) => {
-        const name = args.trim();
-        if (!validateName(name, ctx)) return;
-
-        try {
-          const result = setExtensionDisabled(ctx.cwd, name, disabled);
-          if (!result.changed) {
-            ctx.ui.notify(
-              disabled
-                ? `"${name}" is already disabled (${result.scope}).`
-                : `"${name}" is already enabled.`,
-              "warning",
-            );
-            return;
-          }
-          ctx.ui.notify(
-            disabled
-              ? `"${name}" disabled in ${result.scope} config.\nRestart pi to apply.`
-              : `"${name}" enabled.\nRestart pi to apply.`,
-            "info",
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          ctx.ui.notify(`Failed to update config: ${message}`, "error");
-        }
-      },
-    });
-  }
-
-  // /bites:list --------------------------------------------------------------
-  pi.registerCommand("bites:list", {
-    description: "List all extensions with their enabled/disabled status and config scope",
-    handler: async (_args, ctx) => {
-      const projectPath = join(ctx.cwd, CONFIG_DIR_NAME, "pi-bites.json");
-      const globalCfg = tryReadJson(globalPath, "global");
-      const projectCfg = tryReadJson(projectPath, "project-local");
-      const globalDisabled = new Set(globalCfg.disable ?? []);
-      const projectDisabled = new Set(projectCfg.disable ?? []);
-
-      const lines = EXTENSION_NAMES.map((name) => {
-        const inGlobal = globalDisabled.has(name);
-        const inProject = projectDisabled.has(name);
-        const disabled = inGlobal || inProject;
-
-        const status = disabled ? "✗" : "✓";
-        let scope = "";
-        if (inGlobal && inProject) scope = "  (global + project)";
-        else if (inGlobal) scope = "  (global)";
-        else if (inProject) scope = "  (project)";
-
-        const description = EXTENSION_DESCRIPTIONS[name];
-        return `  ${status}  ${name}${scope}${description ? ` — ${description}` : ""}`;
-      });
-
-      ctx.ui.notify(lines.join("\n"), "info");
-    },
-  });
+  if (!parseBitesConfig(config)) throw new Error("Value does not match the pi-bites schema");
+  if (before === JSON.stringify(config)) return false;
+  writeConfigFile(configPaths(cwd)[scope], config);
+  return true;
 }

@@ -11,7 +11,7 @@
         "model": {
           "type": "string",
           "description": "Cheap model for lightweight internal tasks, as provider/model-id.",
-          "default": "github-copilot/gpt-6-luna"
+          "default": "github-copilot/claude-haiku-4.5"
         },
         "thinking": {
           "enum": ["minimal", "low", "medium", "high", "xhigh", "max"],

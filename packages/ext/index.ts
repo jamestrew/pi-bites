@@ -23,7 +23,8 @@ import {
   type ExtensionAPI,
   type MarkdownTransformer,
 } from "@earendil-works/pi-coding-agent";
-import { loadConfig, registerBitesCommands, type BitesConfig } from "./config.js";
+import { loadConfig, type BitesConfig } from "./config.js";
+import { registerBitesCommands } from "./config-ui.js";
 
 export default async function (pi: ExtensionAPI) {
   // Pi stores one transformer per extension; our modules share this registration.
