@@ -28,6 +28,85 @@ image block; `text(...)` prints JSON/base64 as text. A successful tool call or
 confident model answer alone does not establish that the provider received or
 used an image.
 
+## Follow-up: tool image versus pasted-path attachment
+
+The supplied `/tmp/copilot-trace.jsonl` captures a different comparison: the
+adapter stayed enabled throughout, but an image returned by `view_image` was
+followed by a new image attached to a user message. The trace reports Pi 1.4.0
+and Node v22.22.2. Both relevant requests used `gpt-5.6-sol`, the
+`openai-responses` API, and the same enterprise Copilot `/responses` endpoint.
+
+| Request                          | Image placement                                                         | `X-Initiator` | `Copilot-Vision-Request` | HTTP result |
+| -------------------------------- | ----------------------------------------------------------------------- | ------------- | ------------------------ | ----------- |
+| 6, after `view_image`            | `input[13].output[1]` (tool output)                                     | `agent`       | `true`                   | 200         |
+| 8, after the reported path paste | Previous tool image plus `input[15].content[1]` in a new `user` message | `user`        | `true`                   | 400         |
+
+Request 8 received its HTTP rejection about 104 ms after the request record.
+There was no intervening tool call after the previous responses. This explains
+why the failure looked immediate: the new image was already in the outgoing
+user message; the model did not need to call an image-reading tool first.
+
+Both image blocks used `detail: "auto"` and MIME type `image/png`, but the new
+attachment was **not byte-identical** to the tool image: 72,525 bytes versus
+51,772 bytes, with different SHA-256 fingerprints. Request 8 also retained the
+earlier tool image, so it contained two image blocks, not one. The log does not
+establish whether these were different source files or differently processed
+versions of the same file. Neither request projection was truncated or marked
+omitted.
+
+The inline-reference extension does not explain this image attachment.
+[`parseAtMentions` and `expandMention`](../packages/ext/inline-references/files.ts)
+only expand `@` references, not bare absolute paths. Even for an image reference,
+`textContentOnly` replaces image blocks with
+`[Non-text content omitted from @ mention expansion.]`.
+[`registerInlineReferences`](../packages/ext/inline-references/index.ts) appends
+text and preserves any existing user image blocks; it does not create them.
+
+Pi's Copilot header builder derives `X-Initiator` from the **last Pi message's
+role**, not the tool name: `user` yields `user`; other roles yield `agent`.
+Vision detection scans images in both user messages and tool results, including
+history. This explains why request 8 switched initiator while keeping the vision
+header. Stock `read` image results use the same tool-result path as `view_image`;
+the adapter does not have a separate vision backend or a special header rule.
+
+The trace proves that the new user message contained an image, but does not
+record how it became attached. Do not infer automatic bare-path attachment from
+this log alone. The checked Pi 1.4.0 TUI inserts pasted file paths as text; even
+its clipboard-image handler writes a temporary file and inserts its path.
+Explicit image blocks can instead enter through CLI startup `@image` arguments,
+SDK/RPC image fields, or an input extension's transform result.
+
+**Working hypothesis, following user clarification:** the work setup has a
+separate paste-image extension. It likely reads the pasted image path and
+attaches an image block to the user message before provider submission. That
+would explain request 8's user image and the absence of a preceding tool call;
+the last recorded tool call was `view_image`, before request 6. The extension's
+name, implementation, and actual behavior have not yet been inspected. This is
+a hypothesis about attachment provenance, not proof of why Copilot rejected it.
+
+Work-side follow-up: inspect that extension's paste/input handling and image
+preprocessing, then compare the same synthetic fixture with it enabled and
+disabled in fresh sessions. Record the exact paste method and redacted visible
+error, and compare image placement, fingerprints, and initiator headers. The
+user will continue this investigation on the work setup.
+
+**Finding:** this trace establishes a user-attachment versus tool-output
+difference, including a changed initiator header. It does not establish that
+the header caused the rejection, that an organization policy was bypassed, or
+that the HTTP-200 response successfully interpreted the image. The tracer does
+not retain response bodies or the visible Pi error. No authenticated reproduction
+of the rejection has been performed locally.
+
+The next controlled comparison should use one synthetic fixture in fresh
+sessions through three paths: the reported path-paste flow (record the exact
+paste method and loaded extensions), stock `read` with the adapter disabled,
+and adapter `view_image`. Keep the model/account fixed,
+emit actual image blocks for both tools, and record the visible result or exact
+redacted error. Compare the first image-bearing request in each session so
+history does not add a second image. This separates attachment handling from
+the earlier `read` versus `view_image` question without changing policy headers
+or credentials.
+
 ## Collect two comparable traces
 
 Use a synthetic image, not a company screenshot. Give it an uninformative name
