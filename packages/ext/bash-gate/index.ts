@@ -91,7 +91,7 @@ export default function registerBashGate(
   autoMode?: Pick<AutoModeController, "setMode" | "review">,
 ): BashGateController {
   pi.registerFlag("yolo", {
-    description: "Bypass all bash-gate confirmations (useful for non-interactive / scripted runs)",
+    description: "Run shell commands without safety review or approval (locks YOLO mode)",
     type: "boolean",
     default: false,
   });
