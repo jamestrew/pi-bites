@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createAssistantMessageEventStream,
+  getCurrentTools,
   type AssistantMessage,
   type StreamFunction,
 } from "@earendil-works/pi-ai";
@@ -32,9 +33,11 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
   let cwd: string;
   let faux: ReturnType<typeof registerFauxProvider>;
   let child: AgentSession | undefined;
+  let declarations: string[];
 
   beforeEach(() => {
     cwd = mkdtempSync(join(tmpdir(), "agent-capabilities-e2e-"));
+    declarations = [];
     faux = registerFauxProvider({
       provider: "faux",
       models: [
@@ -117,13 +120,15 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     const session = child!;
     const id = crypto.randomUUID();
     let turns = 0;
-    session.agent.streamFunction = (model) =>
-      response(
+    session.agent.streamFunction = (model, context) => {
+      declarations = getCurrentTools(context.messages).map((tool) => tool.name);
+      return response(
         model,
         turns++ === 0
           ? [{ type: "toolCall", id, name, arguments: args }]
           : [{ type: "text", text: "done" }],
       );
+    };
     await session.prompt("run");
     const result = session.messages.find((m) => m.role === "toolResult" && m.toolCallId === id);
     expect(result).toBeDefined();
@@ -201,6 +206,27 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     await child!.reload();
     expect(child!.resourceLoader.getExtensions().errors).toEqual([]);
   });
+
+  it.each([
+    { model: "faux-1", disable: [] },
+    { model: "gpt-6.1-sol", disable: ["codexAdapter"] },
+  ])(
+    "respects native only mode in $model children with disabled adapters $disable",
+    async ({ model, disable }) => {
+      configure(disable);
+      writeFileSync(
+        join(cwd, ".pi", "settings.json"),
+        JSON.stringify({ codemode: { mode: "only" } }),
+      );
+      const session = await open(model);
+      const result = await run("text(await tools.bash({command:'printf native-child'}));");
+      expect(result.isError, result.text).toBe(false);
+      expect(result.text).toContain("native-child");
+      expect(declarations).toContain("codemode");
+      expect(declarations.filter((name) => CORE.includes(name))).toEqual([]);
+      expect(session.getCallableToolNames()).not.toContain("exec_command");
+    },
+  );
 
   it("shares worker admission with parents, cancels queued child scripts, and reuses capacity", async () => {
     // Keep the native default of two workers; approval promises hold them without CPU loops.
@@ -410,13 +436,13 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     configure(["codexAdapter"]);
     await child!.reload();
     expect(child!.getActiveToolNames()).toEqual(expect.arrayContaining(CORE));
-    expect(child!.getActiveToolNames()).not.toContain("codemode");
+    expect(child!.getActiveToolNames()).toContain("codemode");
     for (const name of NESTED_TOOLS) expect(child!.getCallableToolNames()).not.toContain(name);
     expect(
       (await call("tool_search", { query: "exec_command apply_patch", limit: 10 })).text,
     ).not.toContain('"name":"exec_command"');
     await child!.setModel(faux.getModel("gpt-6.1-sol")!);
-    expect(child!.getActiveToolNames()).not.toContain("codemode");
+    expect(child!.getActiveToolNames()).toContain("codemode");
     expect(child!.getCallableToolNames()).not.toContain("exec_command");
   });
 
@@ -509,12 +535,15 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     unsubscribe();
   });
 
-  it("adapter-disabled SDK children retain ordinary tools", async () => {
+  it("adapter-disabled SDK children retain ordinary tools and native codemode", async () => {
     configure(["codexAdapter"]);
     const session = await open();
     expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(CORE));
-    expect(session.getActiveToolNames()).not.toContain("codemode");
+    expect(session.getActiveToolNames()).toContain("codemode");
     expect(session.getCallableToolNames()).not.toContain("exec_command");
+    const native = await run("text(await tools.bash({command:'printf native-child'}));");
+    expect(native.isError, native.text).toBe(false);
+    expect(native.text).toContain("native-child");
   });
 });
 

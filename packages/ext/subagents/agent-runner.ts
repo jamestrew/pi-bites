@@ -267,18 +267,18 @@ export async function openAgentSession(
     extensionFactories: noExtensions
       ? []
       : [
-          {
-            name: "codemode",
-            factory: createCodemodeExtension({ mode: "on", models: false }),
-            // The adapter replaces this default with its scoped native registration.
-            replaceable: true,
-          },
           createToolSearchExtension(),
           (pi) =>
             runAsSubagent(
               { type, registerCollaboration: options.registerCollaboration },
               async () => (await import("../index.js")).default(pi),
             ),
+          {
+            name: "codemode",
+            factory: createCodemodeExtension(),
+            // Keep the fallback behind the adapter's lifecycle registration.
+            replaceable: true,
+          },
         ],
     eventBus: createSubagentEventBus(options.pi.events),
     noSkills: options.isolated === true,

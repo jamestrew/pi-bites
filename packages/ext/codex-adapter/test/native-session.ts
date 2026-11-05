@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   createAgentSession,
+  createCodemodeExtension,
   createToolSearchExtension,
   type ExtensionContext,
   type ExtensionUIContext,
@@ -63,6 +64,7 @@ export async function setup(
   selected?: string[],
   options: {
     model?: string;
+    codemodeMode?: "on" | "only";
     config?: BitesConfig;
     defaultTools?: string[];
     excludeTools?: string[];
@@ -109,17 +111,28 @@ export async function setup(
       maxTokens: 100,
     })),
   });
+  const settingsManager = SettingsManager.inMemory({
+    compaction: { enabled: false },
+    retry: { enabled: false },
+    codemode: { mode: options.codemodeMode ?? "only" },
+    ...(options.defaultTools ? { defaultTools: options.defaultTools } : {}),
+  });
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir: cwd,
     noExtensions: true,
     noSkills: true,
     noContextFiles: true,
+    settingsManager,
     extensionFactories: [
       createToolSearchExtension(),
       (pi) => {
         for (const tool of options.extensionTools ?? []) pi.registerTool(tool);
         setTools = pi.setActiveTools;
+        pi.on("session_start", (_e, ctx) => {
+          captured = ctx;
+        });
+        if (config.current.disable?.includes("codexAdapter")) return;
         const gate: BashGateController | undefined = options.onAuthorization
           ? {
               manageExecCommand() {},
@@ -157,10 +170,8 @@ export async function setup(
           { tools: selected, noTools: options.noTools },
         );
         preview = adapter.previewPrompt;
-        pi.on("session_start", (_e, ctx) => {
-          captured = ctx;
-        });
       },
+      { name: "codemode", factory: createCodemodeExtension(), replaceable: true },
     ],
   });
   await loader.reload();
@@ -175,11 +186,7 @@ export async function setup(
       (options.persist
         ? SessionManager.create(cwd, join(cwd, "sessions"))
         : SessionManager.inMemory(cwd, {}, options.entries)),
-    settingsManager: SettingsManager.inMemory({
-      compaction: { enabled: false },
-      retry: { enabled: false },
-      ...(options.defaultTools ? { defaultTools: options.defaultTools } : {}),
-    }),
+    settingsManager,
     ...(selected ? { tools: selected } : {}),
     ...(options.excludeTools ? { excludeTools: options.excludeTools } : {}),
     ...(options.noTools ? { noTools: options.noTools } : {}),

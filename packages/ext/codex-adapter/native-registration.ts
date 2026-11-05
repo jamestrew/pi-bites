@@ -58,30 +58,35 @@ export default function registerNativeAdapter(
     pi,
     owned as unknown as Parameters<typeof createNativeRendering>[1],
   );
-  // Pi supersedes its replaceable CLI builtin with this genuine native registration.
-  // Forward native /context preparation unchanged; decorate only presentation updates/results.
+  // Register after resource loading so the enabled builtin can coexist without a collision.
+  // This extension precedes the builtin; Pi refreshes the winning tool on registration.
   let preparedDescriptions: Readonly<Record<string, string>> = {};
   let hiddenDeclarations = new Set<string>();
   let active = false;
-  void createCodemodeExtension({
+  const registerCodemode = createCodemodeExtension({
     get mode() {
-      return active ? "on" : "only";
+      return active ? "on" : undefined;
     },
-    models: false,
-  })({
-    ...pi,
-    registerTool(tool) {
-      pi.registerTool({
-        ...(rendering.decorate(tool as unknown as ToolDefinition) as typeof tool),
-        prepareLoadout(loadout) {
-          const prepared = tool.prepareLoadout?.(loadout);
-          preparedDescriptions = prepared?.descriptions ?? {};
-          hiddenDeclarations = new Set(prepared?.hiddenDeclarations ?? []);
-          return prepared;
-        },
-      });
+    get models() {
+      return !active;
     },
   });
+  function refreshCodemode() {
+    void registerCodemode({
+      ...pi,
+      registerTool(tool) {
+        pi.registerTool({
+          ...(rendering.decorate(tool as unknown as ToolDefinition) as typeof tool),
+          prepareLoadout(loadout) {
+            const prepared = tool.prepareLoadout?.(loadout);
+            preparedDescriptions = prepared?.descriptions ?? {};
+            hiddenDeclarations = new Set(prepared?.hiddenDeclarations ?? []);
+            return prepared;
+          },
+        });
+      },
+    });
+  }
   let owner = new AbortController();
   let callable = new Set<string>();
   const scripts = new Map<
@@ -325,11 +330,22 @@ export default function registerNativeAdapter(
   function reconcile(ctx: ExtensionContext, restoreSelection = false) {
     let selected = pi.getActiveTools();
     if (restoreSelection || !state.selection) {
+      refreshCodemode();
       const policy = resolveSelectionPolicy(pi, selectionPolicy);
       selected = selected.filter(policy.permitsRestore);
-      if (restoreSelection) state = selectionPersistence.restore(ctx, policy.permitsRestore);
+      state = selectionPersistence.restore(ctx, policy.permitsRestore);
       if (!state.selection) {
-        if (policy.seedCodemode && !selected.includes("codemode"))
+        // A native-only session already has an authoritative selection, even
+        // before its first adapter checkpoint. Do not undo its codemode disable.
+        const savedSelection = ctx.sessionManager
+          .getBranch()
+          .some(
+            (entry) =>
+              entry.type === "message" &&
+              entry.message.role === "system" &&
+              (entry.message.toolsAdded !== undefined || entry.message.toolsRemoved !== undefined),
+          );
+        if (policy.seedCodemode && !savedSelection && !selected.includes("codemode"))
           selected = [...selected, "codemode"];
         selected = [
           ...selected,
@@ -340,15 +356,14 @@ export default function registerNativeAdapter(
       }
     }
     const initial = !state.selection;
-    const next = reconcileTools(
-      selected,
-      enabled(ctx),
-      state,
-      !configRef.current.disable?.includes("codexAdapter"),
-    );
+    // Adapter activation controls replacements, not the user's native codemode selection.
+    const next = reconcileTools(selected, enabled(ctx), state, true);
     const nextActive = enabled(ctx) && next.includes("codemode");
+    const changed = active !== nextActive;
     if (active && !nextActive) invalidate(ctx);
     active = nextActive;
+    // Pi snapshots the model-helper option when creating the native tool.
+    if (changed) refreshCodemode();
     callable = new Set(
       active ? [...getNestedTools(state)].filter((name) => available(name, ctx)) : [],
     );
@@ -481,13 +496,12 @@ export default function registerNativeAdapter(
     });
     if (systemPrompt !== event.systemPrompt) return { systemPrompt };
   });
-  pi.on("session_shutdown", async (event, ctx) => {
+  pi.on("session_shutdown", async (_e, ctx) => {
     invalidate(ctx);
     callable.clear();
-    // Reload rebuilds from the current selection, not the transcript. Preserve the
-    // projection so its disappearance is not mistaken for an explicit disable.
-    if (event.reason !== "reload")
-      pi.setActiveTools(reconcileTools(pi.getActiveTools(), false, state));
+    // Reload may remove the adapter entirely. Restore native capabilities while
+    // preserving codemode selection, including an explicit disable.
+    pi.setActiveTools(reconcileTools(pi.getActiveTools(), false, state, true));
     await sessions.shutdown();
   });
   return {

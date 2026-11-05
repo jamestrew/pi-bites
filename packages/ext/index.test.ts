@@ -291,20 +291,12 @@ describe("extension entrypoint", () => {
       isProjectTrusted: () => true,
     };
     try {
-      expect(loaded.pi.registerTool.mock.calls.map(([tool]) => tool.name)).toEqual([
-        "codemode",
-        "exec_command",
-        "write_stdin",
-        "apply_patch",
-        "web_run",
-        "view_image",
-      ]);
+      for (const handler of loaded.handlers.get("session_start") ?? []) await handler({}, ctx);
       const registeredTool = (name: string) =>
         loaded.pi.registerTool.mock.calls.find(([tool]) => tool.name === name)?.[0] as
           | { exposure?: string }
           | undefined;
       expect(registeredTool("codemode")?.exposure).toBe("model-only");
-      for (const handler of loaded.handlers.get("session_start") ?? []) await handler({}, ctx);
       expect(loaded.getActiveTools()).toEqual(["codemode", "custom"]);
       for (const handler of loaded.handlers.get("model_select") ?? [])
         await handler(
@@ -336,7 +328,6 @@ describe("extension entrypoint", () => {
     const loaded = await loadExtension({ subagent: "general", realCodex: true });
     try {
       expect(loaded.pi.registerTool.mock.calls.map(([tool]) => tool.name)).toEqual([
-        "codemode",
         "exec_command",
         "write_stdin",
         "apply_patch",

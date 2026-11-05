@@ -199,7 +199,7 @@ test("separately enabled tool search cannot recover read-only tools or explicit 
     previousModel: undefined,
     source: "set",
   } as never);
-  expect(h.session.getActiveToolNames()).not.toContain("codemode");
+  expect(h.session.getActiveToolNames()).toContain("codemode");
   expect(h.session.getCallableToolNames()).not.toContain("view_image");
 });
 

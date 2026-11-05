@@ -6,24 +6,26 @@ native `codemode` tool. This supersedes the exec/wait runtime described in
 #371 removes the unused host, protocol/process/connection modules, cell/delegate
 supervision, installer/build/smoke assets, host vendor and obsolete skipped suites.
 There is no selectable runtime, renamed native tool, or exec/wait emulation.
-The factory uses `models: false`: model-catalog/classifier helpers are outside this migration.
+GPT adapter scripts use `models: false`; outside adapter scope, native model helpers remain available.
 
 ## Selection and discovery
 
 The bounded GPT-5.6/GPT-6/GPT-6.1/Sol scope and #365 route isolation are unchanged.
-The native factory replaces Pi's replaceable CLI builtin at load time. The adapter
+The adapter registers native codemode after resource loading, ahead of the CLI builtin
+or SDK fallback in extension precedence, so both can load without collision warnings. The adapter
 selects native codemode by default within its permitted registry/selection for all models.
 Explicit `-codemode`, plain default-tool selections omitting it, SDK/CLI registry
 restrictions, and removal of the active tool are respected. Non-adapter models
 restore displaced core tools and nest them through native Code Mode instead of
-enabling Codex-shaped tools or adapter prompts. An explicitly disabled adapter
-restores displaced core tools without selecting Code Mode.
+enabling Codex-shaped tools or adapter prompts. Disabling the adapter restores
+displaced core tools without removing selected native Code Mode. Reload also restores
+those capabilities before removing the adapter, preserving explicit codemode disables.
 
 The underlying selection and core displacement are checkpointed in versioned,
 branch-local `pi-bites:codex-tool-selection` custom entries. Resume, reload and
 `/tree` reconstruct this metadata before projection; unchanged checkpoints are
-not appended again. Reload preserves the projected active selection during
-shutdown. Current registry ceilings, exclusions, settings and host-supplied
+not appended again. Reload preserves codemode selection and restores underlying
+cores during shutdown. Current registry ceilings, exclusions, settings and host-supplied
 startup restrictions constrain recovery. The CLI entrypoint supplies parsed
 `tools`/`noTools` policy; embedded children use their SDK registry ceilings, not
 parent argv. Other SDK hosts using soft startup modifiers must pass their policy
@@ -51,8 +53,9 @@ parent-forbidden or explicitly unselected tools even when factories register the
 Isolated RPC children still load no extensions.
 
 GPT adapter sessions deliberately use native `on` mode to preserve unrelated direct
-tools. Other models use native `only` mode: selected direct tools remain active and
-callable, but their declarations move inside Code Mode. Model-only collaboration
+tools. Outside adapter scope, Pi's configured native mode and model helpers apply.
+In native `only` mode, selected direct tools remain active and callable, but their
+declarations move inside Code Mode. Model-only collaboration
 stays direct; hidden tools stay inaccessible. Neither mode hides codemode/deferred
 tools activated by search. Script `searchTools`,
 `describeTool`, and `ALL_TOOLS` discover permitted tools without changing model
