@@ -1,23 +1,20 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
   DefaultResourceLoader,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { expect, test } from "vitest";
 import { setup, textOf } from "./test/native-session.js";
 
-test("the adapter and enabled builtin codemode load together without conflicts", async () => {
+test("the installed package and Pi’s builtins load together without conflicts", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "codemode-interop-"));
-  const extension = join(cwd, "adapter.ts");
-  const adapter = fileURLToPath(new URL("./index.ts", import.meta.url));
-  writeFileSync(
-    extension,
-    `import register from ${JSON.stringify(adapter)}; export default pi => register(pi, { current: {} });`,
-  );
+  const root = fileURLToPath(new URL("../../..", import.meta.url));
   try {
     const loader = new DefaultResourceLoader({
       cwd,
@@ -25,16 +22,28 @@ test("the adapter and enabled builtin codemode load together without conflicts",
       noExtensions: true,
       noSkills: true,
       noContextFiles: true,
-      settingsManager: SettingsManager.inMemory({ codemode: { mode: "only" } }),
-      additionalExtensionPaths: [extension, "builtin:codemode"],
+      settingsManager: SettingsManager.inMemory({
+        codemode: { mode: "only" },
+        defaultTools: ["+codemode"],
+      }),
+      additionalExtensionPaths: [root, "builtin:codemode", "builtin:tool-search", "builtin:mcp"],
       extensionFactories: [
         { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+        {
+          name: "tool-search",
+          factory: createToolSearchExtension(),
+          replaceable: true,
+          builtin: true,
+        },
+        { name: "mcp", factory: createMcpExtension(), replaceable: true, builtin: true },
       ],
     });
     await loader.reload();
     const loaded = loader.getExtensions();
     expect(loaded.errors).toEqual([]);
+    // A package-registered codemode would make Pi drop its builtin with a warning.
     expect(loaded.warnings).toEqual([]);
+    expect(loaded.extensions.map((extension) => extension.path)).toContain("builtin:codemode");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -138,5 +147,49 @@ test.each(["claude", "gpt-6.1-sol"])(
     await h.session.reload();
     await h.call("read", { path: "missing.txt" });
     expect(h.session.getActiveToolNames()).toEqual(["read"]);
+  },
+);
+
+const CORE = ["read", "bash", "edit", "write"];
+const PARENT_CELLS = ["gpt-6.1-sol", "claude"].flatMap((model) =>
+  [false, true].flatMap((adapterOff) =>
+    (["on", "only"] as const).map((mode) => ({ model, adapterOff, mode })),
+  ),
+);
+test.each(PARENT_CELLS)(
+  "$model parent (adapter off: $adapterOff, codemode $mode) nests the right tools across reload, resume and model change",
+  async ({ model, adapterOff, mode }) => {
+    const options = {
+      codemodeMode: mode,
+      defaultTools: ["+codemode"],
+      config: adapterOff ? { disable: ["codexAdapter" as const] } : {},
+    };
+    const expectLoadout = async (
+      h: Awaited<ReturnType<typeof setup>>,
+      id: string,
+      phase: string,
+    ) => {
+      const owned = id.startsWith("gpt-") && !adapterOff;
+      const result = await h.run("text(ALL_TOOLS.map(t=>t.name).join(','));");
+      expect(result.isError, textOf(result)).toBe(false);
+      expect(textOf(result).trim().split("\n").at(-1)!.split(",").sort(), phase).toEqual(
+        (owned ? ["exec_command", "write_stdin", "apply_patch", "view_image"] : [...CORE]).sort(),
+      );
+      expect([...h.declarations.at(-1)!].sort(), phase).toEqual(
+        (owned || mode === "only" ? ["codemode"] : [...CORE, "codemode"]).sort(),
+      );
+    };
+    const original = await setup(undefined, { ...options, model, persist: true });
+    await expectLoadout(original, model, "fresh");
+    await original.session.reload();
+    await expectLoadout(original, model, "reloaded");
+    const sessionFile = original.session.sessionManager.getSessionFile()!;
+    await original.close();
+    const resumed = await setup(undefined, { ...options, model, sessionFile });
+    await expectLoadout(resumed, model, "resumed");
+    await resumed.close();
+    const other = model === "claude" ? "gpt-6.1-sol" : "claude";
+    const switched = await setup(undefined, { ...options, model: other, sessionFile });
+    await expectLoadout(switched, other, "resumed on another model");
   },
 );

@@ -373,11 +373,12 @@ export default function registerNativeAdapter(
       pi.registerTool({ ...definition, exposure });
       exposures.set(definition.name, exposure);
     }
-    // SDK tools supplies a registry ceiling, not eager owned declarations. After
-    // initial projection, tool search may deliberately activate an allowed declaration.
+    // SDK tools supplies a registry ceiling, not eager owned declarations. Lifecycle
+    // restores (including forked children with an inherited checkpoint) start from
+    // that ceiling; only later passes preserve deliberate tool-search activations.
     pi.setActiveTools([
       ...next,
-      ...(initial
+      ...(initial || restoreSelection
         ? []
         : pi.getActiveTools().filter((name) => callable.has(name) && !next.includes(name))),
     ]);

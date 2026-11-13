@@ -37,6 +37,8 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
 
   beforeEach(() => {
     cwd = mkdtempSync(join(tmpdir(), "agent-capabilities-e2e-"));
+    // Children read settings from the agent dir, not the developer's global config.
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(cwd, "agent"));
     declarations = [];
     faux = registerFauxProvider({
       provider: "faux",
@@ -53,6 +55,7 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
       if (child) await shutdownAgentSession(child);
     } finally {
       child = undefined;
+      vi.unstubAllEnvs();
       faux.unregister();
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -225,6 +228,44 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
       expect(declarations).toContain("codemode");
       expect(declarations.filter((name) => CORE.includes(name))).toEqual([]);
       expect(session.getCallableToolNames()).not.toContain("exec_command");
+    },
+  );
+
+  const OWNED = ["exec_command", "write_stdin", "apply_patch", "view_image"];
+  const CHILD_CELLS = ["gpt-6.1-sol", "faux-1"].flatMap((model) =>
+    [false, true].flatMap((adapterOff) =>
+      (["fresh", "forked", "reopened"] as const).flatMap((history) =>
+        (["on", "only"] as const).map((mode) => ({ model, adapterOff, history, mode })),
+      ),
+    ),
+  );
+  it.each(CHILD_CELLS)(
+    "$model child (adapter off: $adapterOff, $history, codemode $mode) nests the right tools across reload",
+    async ({ model, adapterOff, history, mode }) => {
+      configure(adapterOff ? ["codexAdapter"] : []);
+      writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ codemode: { mode } }));
+      const entries = [selectionCheckpoint()];
+      await open(model, [...INITIAL], {
+        ...(history === "forked" ? { parentEntries: entries } : {}),
+        ...(history === "reopened"
+          ? { conversation: { sessionId: "reopened", cwd, entries } }
+          : {}),
+      });
+      const owned = model.startsWith("gpt-") && !adapterOff;
+      const nested = owned ? OWNED : CORE;
+      const direct = owned || mode === "only" ? ["codemode"] : [...CORE, "codemode"];
+      for (const phase of ["initial", "reloaded"]) {
+        if (phase === "reloaded") await child!.reload();
+        const result = await run("text(ALL_TOOLS.map(t=>t.name).join(','));");
+        expect(result.isError, result.text).toBe(false);
+        expect(result.text.trim().split("\n").at(-1)!.split(",").sort(), phase).toEqual(
+          [...nested].sort(),
+        );
+        // Direct owned tools bypass Code Mode; Copilot rejects their image outputs.
+        expect([...declarations].sort(), phase).toEqual([...direct].sort());
+        const { errors, warnings } = child!.resourceLoader.getExtensions();
+        expect({ errors, warnings }, phase).toEqual({ errors: [], warnings: [] });
+      }
     },
   );
 
@@ -546,6 +587,23 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     expect(native.text).toContain("native-child");
   });
 });
+
+/** A parent's persisted adapter selection, inherited by forked children. */
+function selectionCheckpoint() {
+  return {
+    type: "custom",
+    customType: "pi-bites:codex-tool-selection",
+    id: "parent-selection",
+    parentId: null,
+    timestamp: new Date(0).toISOString(),
+    data: {
+      version: 1,
+      tools: INITIAL,
+      disabledVisible: [],
+      projection: { kind: "active", displaced: [], visible: ["codemode"] },
+    },
+  } as const;
+}
 
 function response(model: Parameters<StreamFunction>[0], content: AssistantMessage["content"]) {
   const stream = createAssistantMessageEventStream();
