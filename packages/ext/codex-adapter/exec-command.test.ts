@@ -1,5 +1,5 @@
 import { createBashGateHarness } from "../bash-gate/test/harness.js";
-import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -682,7 +682,12 @@ describe("exec_command and write_stdin", () => {
         cwd,
       ),
     ]);
-    const pids = [firstPidFile, secondPidFile].map((file) => Number(readFileSync(file, "utf8")));
+    const pidFiles = [firstPidFile, secondPidFile];
+    // Exec can yield before either shell writes its PID.
+    await waitUntil(() =>
+      pidFiles.every((file) => statSync(file, { throwIfNoEntry: false })?.size),
+    );
+    const pids = pidFiles.map((file) => Number(readFileSync(file, "utf8")));
     expect(pids.every(processIsRunning)).toBe(true);
 
     await sessions.shutdown();

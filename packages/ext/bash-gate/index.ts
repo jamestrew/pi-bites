@@ -1,3 +1,4 @@
+import { recordGateTelemetry, type GateTelemetry } from "./telemetry.js";
 import { requestCommandApproval } from "./approval.js";
 import { waitForOperation } from "../shared/abortable-wait.js";
 import type { ShellAuthorizationDecision } from "./authorization.js";
@@ -9,10 +10,11 @@ import { requestSubagentApproval } from "./events.js";
 import type { AutoModeController } from "../automode/index.js";
 import { ShellAuthorizationTransactions } from "./authorization.js";
 import {
+  createCommandRulesVersion,
   findMatchedPatterns,
   resolveEffectiveRules,
   subagentMetadata,
-  subagentBashGatePolicy,
+  policyForSubagent,
 } from "./policy.js";
 export {
   findMatchedPattern,
@@ -88,7 +90,7 @@ function compensateTimeout(input: Record<string, unknown>, gateStartMs: number):
 export default function registerBashGate(
   pi: ExtensionAPI,
   configRef: { current: BitesConfig },
-  autoMode?: Pick<AutoModeController, "setMode" | "review">,
+  autoMode?: Pick<AutoModeController, "setMode" | "review" | "reviewerVariant">,
 ): BashGateController {
   pi.registerFlag("yolo", {
     description: "Run shell commands without safety review or approval (locks YOLO mode)",
@@ -98,6 +100,9 @@ export default function registerBashGate(
 
   let managedExecCommand = false;
   let rules: BashGateRule[] = [];
+  let childSession = false;
+  const versionRules = createCommandRulesVersion();
+  let rulesVersion = versionRules(rules);
   let mode: BashGateMode = "auto";
   const getMode = (): BashGateMode => (pi.getFlag("yolo") ? "yolo" : mode);
   let owner = new AbortController();
@@ -117,6 +122,8 @@ export default function registerBashGate(
     usedCallIds.clear();
     authorizations.sessionStarted();
     rules = resolveEffectiveRules(configRef.current);
+    rulesVersion = versionRules(rules);
+    childSession = subagentMetadata(ctx.sessionManager.getEntries()) !== undefined;
     mode = configRef.current.bashGate?.mode ?? "auto";
     autoMode?.setMode(getMode(), ctx);
     sessionAllowed.clear();
@@ -197,6 +204,8 @@ export default function registerBashGate(
     const ui = ctx.ui;
     const sessionManager = ctx.sessionManager;
     const entries = [...sessionManager.getEntries()];
+    const sessionId = sessionManager.getSessionId();
+    const child = childSession;
     const reviewCtx = {
       modelRegistry: ctx.modelRegistry,
       model: ctx.model,
@@ -220,28 +229,51 @@ export default function registerBashGate(
         ]);
         const wait = <T>(promise: Promise<T>) => waitForOperation(promise, signal);
         const authorization = authorizations.begin({ version: 1, command, toolName, toolCallId });
+        const observation: Extract<GateTelemetry, { type: "gate" }> | undefined = sessionId
+          ? {
+              type: "gate",
+              version: 1,
+              id: randomUUID(),
+              sessionId,
+              timestamp: Date.now(),
+              rules: rulesVersion,
+              child,
+              mode: getMode(),
+              route: "policy",
+              outcome: "failure",
+            }
+          : undefined;
+        if (observation) observation.reviewer = autoMode?.reviewerVariant?.(reviewCtx.model);
+        let failed = false;
         async function decide(): Promise<ShellAuthorizationDecision> {
           signal.throwIfAborted();
           const matchedPatterns = await wait(findMatchedPatterns(command, rules));
           signal.throwIfAborted();
-          if (matchedPatterns.length === 0)
+          if (observation) observation.mode = getMode();
+          if (matchedPatterns.length === 0) {
+            if (observation) observation.route = "rule-cleared";
             return { outcome: "allow", authorization: "not-reviewed" };
+          }
 
           const matchedPatternLabels = matchedPatterns.map((match) => match.label);
           const sessionAllowKey = matchedPatternLabels.join(" && ");
           const metadata = subagentMetadata(entries);
-          const subagentPolicy = subagentBashGatePolicy(entries);
+          const subagentPolicy = policyForSubagent(metadata);
           const effectiveSessionAllowKey = metadata?.agentId
             ? `subagent:${metadata.agentId}:${sessionAllowKey}`
             : sessionAllowKey;
 
           // --yolo bypasses every gate; shortcut YOLO reaches default subagents via the parent broker.
-          if (pi.getFlag("yolo") || (getMode() === "yolo" && metadata === undefined))
+          if (pi.getFlag("yolo") || (getMode() === "yolo" && metadata === undefined)) {
+            if (observation) observation.route = "bypass";
             return { outcome: "allow", authorization: "not-reviewed" };
+          }
 
           // Pattern was already approved for this session — run silently.
-          if (!metadata && getMode() === "auto" && sessionAllowed.has(effectiveSessionAllowKey))
+          if (!metadata && getMode() === "auto" && sessionAllowed.has(effectiveSessionAllowKey)) {
+            if (observation) observation.route = "allowance";
             return { outcome: "allow", authorization: "human-approved" };
+          }
           if (subagentPolicy === "deny") {
             return {
               outcome: "block",
@@ -257,6 +289,7 @@ export default function registerBashGate(
               };
             }
 
+            if (observation) observation.route = "broker";
             const subagentGate = { cwd, command, toolName, requiresHuman: false } as const;
             pi.events.emit("bites:bash_gate", subagentGate);
             try {
@@ -268,6 +301,7 @@ export default function registerBashGate(
                   pi,
                   {
                     toolCallId,
+                    telemetryId: observation?.id,
                     agentId: metadata.agentId,
                     agentSessionId: metadata.agentSessionId,
                     title: metadata.title,
@@ -299,6 +333,8 @@ export default function registerBashGate(
               }
 
               if (result.outcome === "allow") {
+                if (observation && result.authorization === "not-reviewed")
+                  observation.route = "bypass";
                 return {
                   outcome: "allow",
                   authorization: result.authorization,
@@ -306,6 +342,7 @@ export default function registerBashGate(
               }
 
               if (result.outcome === "failure") {
+                failed = true;
                 return {
                   outcome: "block",
                   reason: `Bash gate: parent approval failed closed: ${result.message}`,
@@ -329,8 +366,13 @@ export default function registerBashGate(
           }
 
           const approvalMode = getMode();
+          if (observation) {
+            observation.route = "direct";
+            observation.mode = approvalMode;
+            observation.reviewer = autoMode?.reviewerVariant?.(reviewCtx.model);
+          }
           const review = autoMode
-            ? () =>
+            ? (observeResponse?: () => void) =>
                 autoMode.review(
                   {
                     command,
@@ -338,6 +380,8 @@ export default function registerBashGate(
                     ...(nestedEvidence ? { nestedEvidence } : {}),
                     toolName,
                     toolCallId,
+                    telemetryId: observation?.id,
+                    observeResponse,
                   },
                   { ...reviewCtx, signal },
                 )
@@ -357,6 +401,12 @@ export default function registerBashGate(
                 mode: approvalMode === "strict" ? "strict" : "auto",
                 sessionAllowKey,
                 review,
+                telemetry: observation && {
+                  id: observation.id,
+                  sessionId: observation.sessionId,
+                  mode: approvalMode,
+                  reviewer: observation.reviewer,
+                },
                 isAllowed: () =>
                   getMode() === "auto" && sessionAllowed.has(effectiveSessionAllowKey),
                 rememberAllowance: () => {
@@ -375,7 +425,10 @@ export default function registerBashGate(
             signal.throwIfAborted();
             if (result.outcome === "allow" || result.outcome === "allow-session")
               return { outcome: "allow", authorization: result.authorization };
-            if (result.outcome === "failure") return { outcome: "block", reason: result.message };
+            if (result.outcome === "failure") {
+              failed = true;
+              return { outcome: "block", reason: result.message };
+            }
             if (result.source === "automode") {
               return {
                 outcome: "block",
@@ -397,6 +450,7 @@ export default function registerBashGate(
           decision = await decide();
           signal.throwIfAborted();
         } catch (error) {
+          failed = true;
           decision = {
             outcome: "block",
             reason: signal.aborted
@@ -407,6 +461,14 @@ export default function registerBashGate(
           };
         }
         const blocked = authorization.complete(decision);
+        if (observation) {
+          observation.outcome = signal.aborted
+            ? "cancelled"
+            : failed
+              ? "failure"
+              : decision.outcome;
+          recordGateTelemetry(observation);
+        }
         if (blocked) throw new Error(blocked.reason);
         signal.throwIfAborted();
         return await launch();

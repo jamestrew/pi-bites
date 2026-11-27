@@ -1,11 +1,22 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, test, vi } from "vitest";
-import { appendUsageRecord } from "../usage-files.js";
+import { afterEach, expect, test, vi } from "vitest";
+import { appendLocalRecords, queueAutoModeUsage } from "../usage-files.js";
+import { readDenialTrace } from "./denial-trace.js";
 import { complete, createAutoModeHarness, response, rmRequest, tempDirs } from "./test/support.js";
 
-vi.mock("../usage-files.js", () => ({ appendUsageRecord: vi.fn(() => Promise.resolve()) }));
+vi.mock("../usage-files.js", async (original) => {
+  const usage = await original<typeof import("../usage-files.js")>();
+  return {
+    ...usage,
+    appendLocalRecords: vi.fn(usage.appendLocalRecords),
+    queueAutoModeUsage: vi.fn(),
+  };
+});
+
+afterEach(() => vi.unstubAllEnvs());
 
 function toolResponse(path: string, id = "inspect") {
   return response("", {
@@ -34,7 +45,7 @@ test("Guardian can inspect the current script and retain the complete successful
     toolCallId: "inspect",
     isError: false,
   });
-  expect(appendUsageRecord).toHaveBeenCalledTimes(2);
+  expect(queueAutoModeUsage).toHaveBeenCalledTimes(2);
   await controller.review(request, ctx as any);
   expect(complete.mock.calls[2]![1].messages).toHaveLength(5);
   expect(JSON.stringify(complete.mock.calls[2]![1])).toContain("HARMLESS_SCRIPT");
@@ -48,6 +59,70 @@ function readFixture() {
   const request = { ...rmRequest("python script.py"), execution: { cwd: root } };
   return { ...harness, root, request };
 }
+
+test("a local denial trace captures each reviewer request and the final assessment", async () => {
+  const { root, controller, ctx, request } = readFixture();
+  vi.stubEnv("PI_CODING_AGENT_DIR", root);
+  vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", "1");
+  writeFileSync(join(root, "script.py"), "print('trace evidence')");
+  const id = randomUUID();
+  complete.mockImplementationOnce(async () => {
+    for (const key of ["sessionManager", "model", "modelRegistry", "signal"]) {
+      Object.defineProperty(ctx, key, {
+        get: () => {
+          throw new Error(`stale ctx: ${key}`);
+        },
+      });
+    }
+    return toolResponse("script.py");
+  });
+  complete.mockResolvedValueOnce(
+    response('{"outcome":"deny","risk_level":"medium","rationale":"Missing authorization."}'),
+  );
+
+  const decision = await controller.review({ ...request, telemetryId: id }, ctx as any);
+  const rounds = complete.mock.calls.map(([, context, options]) => {
+    const { signal: _signal, ...settings } = options!;
+    return { context, options: settings };
+  });
+  expect(JSON.stringify(rounds[1])).toContain("trace evidence");
+  await vi.waitFor(async () => {
+    expect(await readDenialTrace(id)).toEqual({
+      version: 1,
+      id,
+      timestamp: 123,
+      request: { command: request.command, execution: request.execution },
+      model: { provider: "provider", id: "current" },
+      rounds,
+      decision,
+    });
+  });
+  const directory = join(root, "pi-bites", "automode-denials");
+  expect(statSync(directory).mode & 0o777).toBe(0o700);
+  expect(statSync(join(directory, `${id}.jsonl`)).mode & 0o777).toBe(0o600);
+});
+
+test.each([
+  { optIn: undefined, outcome: "deny", telemetryId: randomUUID() },
+  { optIn: "1", outcome: "allow", telemetryId: randomUUID() },
+  { optIn: "1", outcome: "deny", telemetryId: undefined },
+  { optIn: "1", outcome: "deny", telemetryId: randomUUID(), inMemory: true },
+] as const)(
+  "trace writes require opt-in, a persisted session, a decision ID, and a denial (%j)",
+  async (row) => {
+    const { root, controller, ctx, request } = readFixture();
+    if ("inMemory" in row) ctx.sessionManager.getSessionFile = () => undefined;
+    vi.stubEnv("PI_CODING_AGENT_DIR", root);
+    vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", row.optIn);
+    vi.mocked(appendLocalRecords).mockClear();
+    complete.mockResolvedValueOnce(response(JSON.stringify({ outcome: row.outcome })));
+    await controller.review(
+      { ...request, ...(row.telemetryId ? { telemetryId: row.telemetryId } : {}) },
+      ctx as any,
+    );
+    expect(appendLocalRecords).not.toHaveBeenCalled();
+  },
+);
 
 test.each(["outside", "symlink", "secret", "binary", "large", "directory"])(
   "Guardian does not disclose %s reads",
@@ -101,7 +176,7 @@ test("three investigation rounds reserve a final tools-disabled assessment", asy
   expect(complete.mock.calls[3]![1].messages.filter((m) => m.role === "toolResult")).toHaveLength(
     6,
   );
-  expect(appendUsageRecord).toHaveBeenCalledTimes(4);
+  expect(queueAutoModeUsage).toHaveBeenCalledTimes(4);
 });
 
 test("unknown tool batches fail closed without committing partial investigation", async () => {
@@ -138,7 +213,7 @@ test("a cancelled ignored provider cannot start the next investigation step", as
   abort.abort(new Error("cancelled"));
   await rejected;
   finish(toolResponse("script.py"));
-  await vi.waitFor(() => expect(appendUsageRecord).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(queueAutoModeUsage).toHaveBeenCalledOnce());
   expect(complete).toHaveBeenCalledOnce();
 });
 

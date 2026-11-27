@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, vi } from "vitest";
 import registerBashGate from "../../bash-gate/index.js";
 import registerAutoMode from "../index.js";
-import { appendUsageRecord } from "../../usage-files.js";
+import { queueAutoModeUsage } from "../../usage-files.js";
 
 type Complete = (...args: Parameters<ModelRegistry["streamSimple"]>) => Promise<AssistantMessage>;
 const execution = { cwd: "/repo" };
@@ -89,6 +89,7 @@ function createAutoModeHarness(config: Record<string, unknown> = {}) {
     ui,
     sessionManager: {
       getSessionId: () => "parent-session",
+      getSessionFile: (): string | undefined => "/repo/parent-session.jsonl",
       getCwd: () => "/repo",
       buildContextEntries: () => [
         { type: "message", message: { role: "user", content: "Please remove build.txt" } },
@@ -181,7 +182,7 @@ function createAuthorizationIntegrationHarness() {
 
 beforeEach(() => {
   vi.mocked(complete).mockReset();
-  vi.mocked(appendUsageRecord).mockReset().mockResolvedValue();
+  vi.mocked(queueAutoModeUsage).mockReset();
 });
 
 export {

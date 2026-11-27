@@ -24,6 +24,7 @@ vi.mock("../agent-runner.js", async () => {
 import { runAgent } from "../agent-runner.js";
 import subagentsExtension from "../index.js";
 import registerBashGate from "../../bash-gate/index.js";
+import { buildAutoModeReport } from "../../automode/report.js";
 
 function makePi() {
   const tools = new Map<string, any>();
@@ -771,6 +772,22 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     expect(review).toHaveBeenCalledTimes(2);
     expect(request.subagentContext).not.toContain('user: "The human approved');
     expect(request.subagentContext.length).toBeLessThanOrEqual(40_000);
+    expect(review.mock.calls[0]?.[0].telemetryId).toEqual(expect.any(String));
+    expect(request.telemetryId).toEqual(expect.any(String));
+    expect(request.telemetryId).not.toBe(review.mock.calls[0]?.[0].telemetryId);
+    await vi.waitFor(async () => {
+      const report = await buildAutoModeReport([]);
+      expect(report.variants).toEqual([
+        expect.objectContaining({
+          gatedCalls: 2,
+          sessions: 1,
+          routes: { broker: 2 },
+          verdicts: { deny: 1, allow: 1 },
+          humanResponses: { "allow-once": 1 },
+          outcomes: { allow: 2 },
+        }),
+      ]);
+    });
   });
 
   it("registers the aboveEditor widget once a spawned agent has a session, then clears it on shutdown", async () => {
