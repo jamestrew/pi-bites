@@ -59,7 +59,7 @@ export function createBashGateHarness(
     isProjectTrusted: () => false,
     hasUI,
     ui,
-    sessionManager: { getEntries: () => entries },
+    sessionManager: { getEntries: () => entries, getSessionId: () => "test-session" },
   };
 
   const gate = registerBashGate(pi as any, { current: config }, {

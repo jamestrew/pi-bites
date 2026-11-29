@@ -3,6 +3,7 @@ import { getAgentSessionId } from "./agent-tree.js";
 import { applySettings, type SubagentsSettings } from "./settings.js";
 import type { AgentRecord } from "./types.js";
 import { SubagentController } from "./operations.js";
+import { recordGateTelemetry } from "../bash-gate/telemetry.js";
 import { requestCommandApproval } from "../bash-gate/approval.js";
 import { randomUUID } from "node:crypto";
 import { type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -29,7 +30,7 @@ import {
 
 export function createSubagents(
   pi: ExtensionAPI,
-  autoMode?: Pick<AutoModeController, "getMode" | "review">,
+  autoMode?: Pick<AutoModeController, "getMode" | "review" | "reviewerVariant">,
   bashGate?: Pick<BashGateController, "isYolo">,
   getAllowedTools: () => string[] = () => pi.getActiveTools(),
   getSettings: (cwd: string) => SubagentsSettings = (cwd) => loadConfig(cwd).subagents ?? {},
@@ -242,6 +243,7 @@ export function createSubagents(
   // Parent-owned approval broker.
   let approvalOwner = new AbortController();
   let currentCtx: ExtensionContext | undefined;
+  let approvalSessionId: string | undefined;
 
   // Reacquire the active context for incoming approval requests.
   pi.on("session_start", async (_event, ctx) => {
@@ -250,6 +252,7 @@ export function createSubagents(
     approvalOwner = new AbortController();
     parentAllowances.clear();
     currentCtx = ctx;
+    approvalSessionId = ctx.sessionManager.getSessionId();
     currentSessionToken = {};
     const settings = getSettings(ctx.cwd);
     applySettings(settings, {
@@ -271,13 +274,25 @@ export function createSubagents(
     approvalOwner.abort();
     parentAllowances.clear();
     currentCtx = undefined;
+    approvalSessionId = undefined;
     currentSessionToken = undefined;
     for (const record of manager.listAgents()) retiredConversations.add(record);
     await Promise.allSettled(manager.listAgents().map((record) => manager.close(record.id)));
   });
 
   const unsubBashGateApproval = onSubagentApprovalRequest(pi, async (request) => {
-    if (bashGate?.isYolo()) return { outcome: "allow", authorization: "not-reviewed" };
+    if (bashGate?.isYolo()) {
+      if (request.telemetryId && approvalSessionId) {
+        recordGateTelemetry({
+          type: "approval",
+          version: 1,
+          id: request.telemetryId,
+          sessionId: approvalSessionId,
+          mode: "yolo",
+        });
+      }
+      return { outcome: "allow", authorization: "not-reviewed" };
+    }
 
     const ctx = currentCtx;
     if (!ctx) return { outcome: "failure", message: "parent approval context unavailable" };
@@ -330,11 +345,13 @@ export function createSubagents(
       signal,
     };
     const review = autoMode
-      ? () => {
+      ? (observeResponse?: () => void) => {
           const session = request.agentId ? manager.getRecord(request.agentId)?.session : undefined;
           return autoMode.review(
             {
               toolCallId: request.toolCallId,
+              telemetryId: request.telemetryId,
+              observeResponse,
               command: request.command,
               toolName: request.toolName,
               execution: request.execution,
@@ -364,6 +381,15 @@ export function createSubagents(
       rememberAllowance,
       checkCurrent,
       review,
+      telemetry:
+        request.telemetryId && approvalSessionId
+          ? {
+              id: request.telemetryId,
+              sessionId: approvalSessionId,
+              mode,
+              reviewer: autoMode?.reviewerVariant?.(reviewCtx.model),
+            }
+          : undefined,
     });
   });
 
@@ -379,6 +405,7 @@ export function createSubagents(
     approvalOwner.abort();
     parentAllowances.clear();
     currentCtx = undefined;
+    approvalSessionId = undefined;
     currentSessionToken = undefined;
     unsubBashGateApproval();
     Reflect.deleteProperty(globalThis, MANAGER_KEY);
@@ -417,6 +444,7 @@ export function createSubagents(
     approvalOwner = new AbortController();
     parentAllowances.clear();
     currentCtx = ctx;
+    approvalSessionId = ctx.sessionManager.getSessionId();
     currentSessionToken = {};
     parentMessenger.dispose();
     startParentMessenger(ctx);

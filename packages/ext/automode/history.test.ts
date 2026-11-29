@@ -11,7 +11,10 @@ import {
   rmRequest,
 } from "./test/support.js";
 
-vi.mock("../usage-files.js", () => ({ appendUsageRecord: vi.fn(() => Promise.resolve()) }));
+vi.mock("../usage-files.js", async (original) => ({
+  ...(await original<typeof import("../usage-files.js")>()),
+  queueAutoModeUsage: vi.fn(),
+}));
 
 describe("bounded reviewer conversation lifecycle", () => {
   test("a late real reviewer allow cannot launch a nested command after session replacement", async () => {

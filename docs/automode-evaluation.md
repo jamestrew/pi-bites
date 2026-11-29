@@ -47,10 +47,64 @@ routing changes, configured model overrides, and trial order with results.
 
 Multi-response reviews sum all reported usage/cost, retain each response's served model
 and stop reason, and calculate cache-hit frequency per provider response. Report
-schema version 2 distinguishes this from the historical one-response pilot. Late
+schema version 3 identifies the effective reviewer prompt and counts false denials and
+mistaken approvals against fixture labels. Late
 provider responses may arrive after cancellation; saved partial reports are snapshots,
 not proof that every in-flight charge has arrived. No new paid evaluation was run
 for the investigation changes.
+
+## Report daily use
+
+Run the report from the repository:
+
+```sh
+bun scripts/automode-report.ts
+```
+
+Use `--session-dir DIR` for session directories outside Pi's default and configured
+locations. Repeat the option for multiple directories.
+
+Copy an ID from `recentDenials` to mark a reviewer denial as unnecessary:
+
+```sh
+bun scripts/automode-report.ts --mark-unnecessary ID
+```
+
+The mark labels the original verdict and leaves command permissions as they were.
+The report counts one mark per denial. It lists unmarked denials as unlabeled.
+
+To capture denial traces, set `PI_BITES_AUTOMODE_DENIAL_TRACES=1` when starting
+Pi. `--no-session` disables trace capture for that session. Copy the decision ID
+from `recentDenials` and run:
+
+```sh
+bun scripts/automode-report.ts --show-denial ID
+```
+
+The trace includes the command, execution settings, model, and parsed denial
+with its rationale. Each round includes the system prompt, messages, available
+tools, and generation settings passed to the reviewer. File evidence appears in
+the round that received it.
+
+Trace files can contain private conversation and file content. Pi Bites writes
+them under `~/.pi/agent/pi-bites/automode-denials/` by default. If you set
+`PI_CODING_AGENT_DIR`, use the same value when running the report. Traces stay
+on disk until you delete them. The report summary contains decision IDs and
+metrics. `--show-denial` prints the selected trace to stdout.
+
+The report groups Bash Gate calls by command rules, gate mode, reviewer prompt,
+configured model, and thinking level. Served models appear beside response usage.
+The gate denominator includes rule-cleared calls. YOLO bypasses have their own
+route count. Parent-reviewed child calls use the parent session for cost
+comparisons. Child calls handled locally contribute to the gate denominator in
+their own group.
+
+Cost ratios use the known reviewer cost and show the denominator and coverage.
+Missing usage appears as `null`. For the main-agent denominator, the report
+counts persisted assistant turns, including inactive and compacted branches.
+Session-based ratios exclude sessions that used multiple variants. Local
+telemetry writes run in batches. Failed writes, queue limits, or an interrupted
+process can leave gaps.
 
 ## Workloads and interpretation
 
@@ -78,8 +132,8 @@ served model, and normalized provider usage, without provider response bodies,
 reasoning text, credentials, or real session content. Files are created privately
 and existing files are never overwritten at startup. Each subsequent snapshot is
 written privately alongside the report and atomically renamed into place, so a
-failed write or replacement preserves completed measurements. The normal automode usage ledger also
-receives the existing usage records; those rows have synthetic parent session IDs.
+failed write or replacement preserves completed measurements. The runner stores replay measurements in the replay report and directs archived
+reviewers’ usage writes to a temporary directory.
 The report's per-phase sums include failed-response usage where available. Thrown
 transport requests with unknown usage remain unmeasured, not free requests.
 

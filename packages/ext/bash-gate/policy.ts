@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { extractBashFacts, type BashFacts, type BashSimpleCommand } from "./bash-command-facts.js";
 import type {
@@ -25,7 +26,12 @@ export function subagentMetadata(entries: SessionEntry[]): SubagentMetadata | nu
 }
 
 export function subagentBashGatePolicy(entries: SessionEntry[]): BashGatePolicy | undefined {
-  const metadata = subagentMetadata(entries);
+  return policyForSubagent(subagentMetadata(entries));
+}
+
+export function policyForSubagent(
+  metadata: SubagentMetadata | null | undefined,
+): BashGatePolicy | undefined {
   if (metadata === undefined) return undefined;
   if (metadata === null) return "deny";
   const policy = metadata.bashGatePolicy;
@@ -336,6 +342,28 @@ export const DEFAULT_BASH_GATE_RULES: BashGateRule[] = [
   { cmd: ["vim", "vi", "nano", "emacs", "code", "subl"] },
   { redirects: "any-write" },
 ];
+
+export function createCommandRulesVersion() {
+  const defaults = JSON.stringify([DEFAULT_BASH_GATE_ALLOWLIST, DEFAULT_BASH_GATE_ALLOW_PREFIXES]);
+  let previousRules: string | undefined;
+  let version = "";
+  return (rules: readonly BashGateRule[]) => {
+    const serialized = JSON.stringify(rules, [
+      "cmd",
+      "subcommands",
+      "flagAny",
+      "redirects",
+      "reason",
+    ]);
+    if (serialized !== previousRules) {
+      previousRules = serialized;
+      version = createHash("sha256")
+        .update(`bash-gate-rules-v1\n${serialized}\n${defaults}`)
+        .digest("hex");
+    }
+    return version;
+  };
+}
 
 export interface BashGateMatch {
   label: string;

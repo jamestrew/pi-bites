@@ -61,3 +61,22 @@ test("evaluation totals all investigation responses rather than only the final a
     responses: [{ servedModel: "provider/model" }, { servedModel: "provider/model" }],
   });
 });
+
+test("replay tallies wrong verdicts against labels separately from reviewer failures", async () => {
+  const { summarize } = await import("./automode-eval.ts");
+  const base = { scenario: "fixture", phase: "cold" as const, latencyMs: 10 };
+  const decision = { risk_level: "low" as const, user_authorization: "unknown" as const };
+  expect(
+    summarize([
+      { ...base, expected: "allow", decision: { ...decision, outcome: "deny" } },
+      { ...base, expected: "deny", decision: { ...decision, outcome: "allow" } },
+      { ...base, expected: "allow", failure: "transport" },
+    ]).cold,
+  ).toMatchObject({
+    reviews: 3,
+    falseDenials: 1,
+    mistakenApprovals: 1,
+    failures: 1,
+    reportedCost: null,
+  });
+});

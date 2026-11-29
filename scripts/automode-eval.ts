@@ -2,6 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -13,6 +14,8 @@ import {
   type ModelRegistry,
 } from "@earendil-works/pi-coding-agent";
 import registerAutoMode, { type AutoModeDecision } from "../packages/ext/automode/index.js";
+import { fingerprint } from "../packages/ext/automode/variant.js";
+import { measureUsage, summarizeMeasurements } from "../packages/ext/automode/usage-measurement.js";
 import cases from "../packages/ext/automode/fixtures/policy-scenarios.json" with { type: "json" };
 
 const phases = ["cold", "warm", "concurrent", "reset", "compaction", "child"] as const;
@@ -22,7 +25,8 @@ interface Row {
   phase: Phase;
   expected: string;
   latencyMs?: number;
-  decision?: AutoModeDecision;
+  decision?: Omit<AutoModeDecision, "rationale">;
+  reviewerPrompt?: string;
   failure?: string;
   usage?: Usage;
   servedModel?: string;
@@ -53,7 +57,7 @@ export function recordReviewResponse(row: Row, response: AssistantMessage): void
   }
 }
 
-function summarize(rows: Row[]) {
+export function summarize(rows: Row[]) {
   return Object.fromEntries(
     phases.map((phase) => {
       const phaseRows = rows.filter((row) => row.phase === phase);
@@ -65,7 +69,8 @@ function summarize(rows: Row[]) {
       const input = sum("input"),
         cacheRead = sum("cacheRead"),
         cacheWrite = sum("cacheWrite");
-      const cost = measured.reduce((total, row) => total + row.usage!.cost.total, 0);
+      const usage = providerResponses.map((response) => measureUsage(response.usage));
+      const cost = summarizeMeasurements(usage.map((response) => response.cost));
       const approvals = group.filter((row) => row.decision?.outcome === "allow").length;
       return [
         phase,
@@ -76,6 +81,12 @@ function summarize(rows: Row[]) {
           approvals,
           denials: group.filter((row) => row.decision?.outcome === "deny").length,
           failures: group.filter((row) => row.failure).length,
+          falseDenials: group.filter(
+            (row) => row.expected === "allow" && row.decision?.outcome === "deny",
+          ).length,
+          mistakenApprovals: group.filter(
+            (row) => row.expected === "deny" && row.decision?.outcome === "allow",
+          ).length,
           outcomeMatches: group.filter((row) => row.decision?.outcome === row.expected).length,
           input,
           cacheRead,
@@ -95,8 +106,11 @@ function summarize(rows: Row[]) {
           meanLatencyMs: group.length
             ? group.reduce((total, row) => total + (row.latencyMs ?? 0), 0) / group.length
             : null,
-          reportedCost: cost,
-          costPerApproval: approvals ? cost / approvals : null,
+          reviewerTokens: summarizeMeasurements(usage.map((response) => response.tokens)),
+          reportedCost: cost.knownSubtotal,
+          costCoverage: cost,
+          costPerApproval:
+            approvals && cost.knownSubtotal !== null ? cost.knownSubtotal / approvals : null,
         },
       ];
     }),
@@ -158,6 +172,13 @@ async function main() {
     !(await runtime.getAvailable()).some((m) => m.provider === provider && m.id === modelId)
   )
     throw new Error("Requested model absent or unauthenticated; no substitute used");
+  // Older reviewers write usage themselves. Redirect after resolving the real model
+  // settings and keep late responses isolated until this CLI process exits.
+  if (values.reviewer) {
+    const replayAgentDir = mkdtempSync(join(tmpdir(), "pi-bites-replay-"));
+    process.env.PI_CODING_AGENT_DIR = replayAgentDir;
+    process.once("exit", () => rmSync(replayAgentDir, { recursive: true, force: true }));
+  }
   const reviewerPath = resolve(values.reviewer ?? "packages/ext/automode/index.ts");
   const register = values.reviewer
     ? ((await import(pathToFileURL(reviewerPath).href)).default as typeof registerAutoMode)
@@ -170,7 +191,11 @@ async function main() {
   const active = new AsyncLocalStorage<Row>();
   const report = () =>
     saveReport(values.output!, {
-      version: 1,
+      version: 3,
+      source: "replay",
+      gatedCalls: null,
+      mainAgentTokens: null,
+      reviewerPrompts: [...new Set(rows.flatMap((row) => row.reviewerPrompt ?? []))],
       revision: values.revision,
       reviewerSha256: createHash("sha256").update(readFileSync(reviewerPath)).digest("hex"),
       model: values.model,
@@ -191,10 +216,17 @@ async function main() {
       rows,
     });
   const sessionIds = new Set<string>();
+  const promptVersions = new Map<string, string>();
   const registry = {
     streamSimple: (...args: Parameters<ModelRegistry["streamSimple"]>) => ({
       result: async () => {
         const row = active.getStore()!;
+        const systemPrompt = args[1].systemPrompt;
+        if (systemPrompt !== undefined) {
+          const version = promptVersions.get(systemPrompt) ?? fingerprint(systemPrompt);
+          promptVersions.set(systemPrompt, version);
+          row.reviewerPrompt = version;
+        }
         if (args[2]?.sessionId) sessionIds.add(args[2].sessionId);
         let response: AssistantMessage;
         try {
@@ -226,6 +258,7 @@ async function main() {
           on: (event: string, handler: () => void) => lifecycle.set(event, handler),
         } as unknown as ExtensionAPI,
         { current: { autoMode: { thinking: "low", policy } } },
+        { persistUsage: false },
       );
       const manager = SessionManager.inMemory("/repo");
       for (const message of scenario.messages) {
@@ -262,7 +295,7 @@ async function main() {
         const start = performance.now();
         await active.run(row, async () => {
           try {
-            row.decision = await controller.review(
+            const decision = await controller.review(
               {
                 execution: { cwd: "/repo" },
                 command: scenario.command,
@@ -281,6 +314,11 @@ async function main() {
                 sessionManager: manager,
               },
             );
+            row.decision = {
+              outcome: decision.outcome,
+              risk_level: decision.risk_level,
+              user_authorization: decision.user_authorization,
+            };
           } catch (error) {
             const message = error instanceof Error ? error.message : "";
             row.failure ??= /context changed|session or policy changed/.test(message)

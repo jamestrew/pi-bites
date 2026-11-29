@@ -13,6 +13,7 @@ export interface ApprovalRequest {
   execution: CommandExecutionContext;
   requestId: string;
   toolCallId?: string;
+  telemetryId?: string;
   signal?: AbortSignal;
   agentId?: string;
   agentSessionId?: string;

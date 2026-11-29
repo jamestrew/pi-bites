@@ -1,3 +1,4 @@
+import type { ApprovalRecord } from "./telemetry.js";
 import { withApprovalDialog } from "./pending.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -23,6 +24,7 @@ interface AutoModeEscalationOptions {
   isAllowed?: () => boolean;
   checkCurrent?: () => void;
   sessionAllowKey?: string;
+  observeDialog?: (choice: "shown" | NonNullable<ApprovalRecord["response"]>) => void;
   rememberAllowance?: () => void;
 }
 
@@ -38,16 +40,21 @@ export async function promptAutoModeEscalation({
   checkCurrent,
   sessionAllowKey,
   rememberAllowance,
+  observeDialog,
 }: AutoModeEscalationOptions): Promise<"allow" | "allow-session" | "deny"> {
   return withApprovalDialog(pi.events, signal, async () => {
     checkCurrent?.();
-    if (isAllowed?.()) return "allow";
+    if (isAllowed?.()) {
+      observeDialog?.("reuse");
+      return "allow";
+    }
     const waitId = randomUUID();
     pi.events.emit("bites:bash_gate", { cwd, command, toolName, requiresHuman: true, waitId });
     try {
       const prompt = `🤖 Automode denied this command${rationale ? `: ${rationale}` : "."}\n${command}`;
 
       const allowSession = `Allow for session ("${sessionAllowKey}")`;
+      observeDialog?.("shown");
       const choice = await ui.select(
         prompt,
         ["Allow once", ...(rememberAllowance ? [allowSession] : []), "Export command", "Deny"],
@@ -58,9 +65,14 @@ export async function promptAutoModeEscalation({
 
       if (rememberAllowance && choice === allowSession) {
         rememberAllowance();
+        observeDialog?.("allow-session");
         return "allow-session";
       }
-      if (choice === "Allow once") return "allow";
+      if (choice === "Allow once") {
+        observeDialog?.("allow-once");
+        return "allow";
+      }
+      observeDialog?.(choice === undefined ? "cancelled" : "deny");
       if (choice === "Export command") {
         try {
           ui.notify(await exportBlockedCommand(command), "info");
@@ -70,6 +82,7 @@ export async function promptAutoModeEscalation({
       }
       return "deny";
     } catch (error) {
+      observeDialog?.(signal?.aborted ? "cancelled" : "failure");
       try {
         ui.notify(`Automode escalation failed closed: ${String(error)}`, "error");
       } catch {}

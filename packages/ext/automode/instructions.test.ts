@@ -6,7 +6,10 @@ import registerAutoMode, { buildSubagentReviewerTranscript } from "./index.js";
 import { expect, test, vi } from "vitest";
 import { complete, createAutoModeHarness, response, rmRequest, tempDirs } from "./test/support.js";
 
-vi.mock("../usage-files.js", () => ({ appendUsageRecord: vi.fn(() => Promise.resolve()) }));
+vi.mock("../usage-files.js", async (original) => ({
+  ...(await original<typeof import("../usage-files.js")>()),
+  queueAutoModeUsage: vi.fn(),
+}));
 
 function prompt(index: number) {
   const message = complete.mock.calls[index]![1].messages.at(-1)!;
