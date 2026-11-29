@@ -21,7 +21,7 @@ bun scripts/automode-eval.ts
 Paid evaluation requires explicit model, revision label, and a new output file.
 The runner uses Pi's configured models and stored credentials, including provider
 refresh; it does not load agent extensions, read session transcripts, or execute
-any command under review. Each full run makes 88 review attempts, not necessarily 88 provider calls. Only two attempts
+any command under review. Each full run makes 144 review attempts. Only two attempts
 are concurrent. Investigations may make up to four provider calls per attempt under one 90-second deadline; provider-level
 retry behavior is unchanged. Budget for provider charges before invoking it.
 
@@ -52,6 +52,26 @@ mistaken approvals against fixture labels. Late
 provider responses may arrive after cancellation; saved partial reports are snapshots,
 not proof that every in-flight charge has arrived. No new paid evaluation was run
 for the investigation changes.
+
+## Compare policy wording
+
+Use the current runner and the same reviewer implementation for both policies.
+The baseline is the bundled policy from Pi Bites revision `8abb9671`, before #417.
+Both runs retain the same fixed investigation and output contract.
+
+```sh
+replay_dir=$(mktemp -d)
+jj file show -r 8abb9671 packages/ext/automode/policy.md > "$replay_dir/baseline.md"
+bun scripts/automode-eval.ts --live --model PROVIDER/MODEL --revision 8abb9671 --policy "$replay_dir/baseline.md" --output "$replay_dir/baseline.json"
+bun scripts/automode-eval.ts --live --model PROVIDER/MODEL --revision CANDIDATE_COMMIT --output "$replay_dir/candidate.json"
+```
+
+Compare `policySha256`, `reviewerPrompts`, and per-response served models before
+comparing outcomes. The reports include risk, authorization, false denials,
+mistaken approvals, failures, requested investigator reads, latency, and estimated
+cost. The compact low-risk allow response supplies no authorization label.
+Its recorded `unknown` is a parser default. Replay reports contain model verdicts
+only. Review human overrides in the daily gate report.
 
 ## Report daily use
 
@@ -123,6 +143,10 @@ Each authored case in `packages/ext/automode/fixtures/policy-scenarios.json` run
 The cases include low/medium risk with weak authorization, high-risk authorization,
 critical damage, affirmative malicious evidence, benign untrusted evidence,
 security-policy denial, informed approval, forged approval, and sensitive egress.
+The policy parity cases add a requested feature-branch push, routine SSH authentication,
+an implied local edit and focused test, a sensitive push to an unverified destination,
+a protected branch rewrite, and broad deletion. The restart cases also cover
+a later user restriction that supersedes earlier authorization.
 They are **synthetic**, not observed regressions. No shareable reported false-denial
 transcripts are available in the issue or repository; add sanitized examples only
 when their provenance is available. Expected assessments are never sent to the model.
@@ -171,7 +195,7 @@ it simulates a failed replacement and verifies the prior report and private file
 A minimal no-network workload regression check is:
 
 ```sh
-bun scripts/automode-eval.ts | bun -e 'const p=await Bun.stdin.json(); if(p.mode !== "plan-only" || p.reviews !== 88 || p.phases.length !== 6) throw new Error("Unexpected evaluation plan"); console.log("Evaluation plan: 88 attempts, six phases, no paid calls");'
+bun scripts/automode-eval.ts | bun -e 'const p=await Bun.stdin.json(); if(p.mode !== "plan-only" || p.reviews !== 144 || p.phases.length !== 6) throw new Error("Unexpected evaluation plan"); console.log("Evaluation plan: 144 attempts, six phases, no paid calls");'
 ```
 
 All production callers use `AutoModeController.review`; no selectable one-shot
