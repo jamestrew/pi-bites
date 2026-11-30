@@ -1,6 +1,7 @@
 import {
   formatSkillsForPrompt,
   SessionManager,
+  type AgentSession,
   type ExtensionAPI,
   type ExtensionCommandContext,
   type ExtensionUIContext,
@@ -10,7 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { setup } from "./managed-tools/test/native-session.js";
+import { setup, textOf } from "./managed-tools/test/native-session.js";
 import registerContext, {
   availableContextTokens,
   buildContextBreakdown,
@@ -150,39 +151,6 @@ describe("buildContextBreakdown", () => {
     expect(result.parts.find((part) => part.label === "Messages")?.tokens).toBe(3);
   });
 
-  it("includes skills loadable through exec_command", () => {
-    const options: BuildSystemPromptOptions = {
-      cwd: "/tmp",
-      selectedTools: ["exec_command"],
-      skills: [
-        {
-          name: "review",
-          description: "Review code",
-          filePath: "/tmp/review/SKILL.md",
-          baseDir: "/tmp/review",
-          sourceInfo,
-          disableModelInvocation: false,
-        },
-      ],
-    };
-    const result = buildContextBreakdown({
-      total: 100,
-      window: 1_000,
-      systemPrompt: formatSkillsForPrompt(options.skills ?? []).replace(
-        "Use the read tool",
-        "Use exec",
-      ),
-      options,
-      tools: [],
-      activeTools: [],
-      messageTokens: 0,
-    });
-
-    expect(result.parts.find((part) => part.label === "Skills")?.details).toEqual([
-      { label: "review", tokens: 126 },
-    ]);
-  });
-
   it("does not rescale category estimates to fit a provider total", () => {
     const result = buildContextBreakdown({
       total: 4,
@@ -271,9 +239,31 @@ it("inspector estimates projected messages without changing raw history", async 
   });
 });
 
-it("shows native Code Mode tools only under codemode before the first prompt", async () => {
+function inspectContext(session: AgentSession) {
   let lines: string[] = [];
   const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+  session.extensionRunner.setUIContext(
+    {
+      custom: async (
+        factory: (
+          _tui: unknown,
+          theme: unknown,
+          _kb: unknown,
+          done: () => void,
+        ) => { render(width: number): string[] },
+      ) => {
+        lines = factory(undefined, theme, undefined, () => {}).render(120);
+      },
+    } as unknown as ExtensionUIContext,
+    "tui",
+  );
+  return async (command = "/context all") => {
+    await session.prompt(command);
+    return lines;
+  };
+}
+
+it("shows native Code Mode tools only under codemode before the first prompt", async () => {
   const h = await setup(undefined, {
     defaultTools: ["edit", "write", "codemode", "exec_command", "write_stdin", "collaboration"],
     extensionFactories: [registerContext],
@@ -290,31 +280,16 @@ it("shows native Code Mode tools only under codemode before the first prompt", a
       },
     ],
   });
-  h.session.extensionRunner.setUIContext(
-    {
-      custom: async (
-        factory: (
-          _tui: unknown,
-          theme: unknown,
-          _kb: unknown,
-          done: () => void,
-        ) => { render(width: number): string[] },
-      ) => {
-        lines = factory(undefined, theme, undefined, () => {}).render(120);
-      },
-    } as unknown as ExtensionUIContext,
-    "tui",
-  );
+  const inspect = inspectContext(h.session);
   h.session.agent.streamFunction = () => {
     throw new Error("Context inspection should not make a provider request");
   };
 
-  await h.session.prompt("/context");
-  expect(lines).toContainEqual(
+  expect(await inspect("/context")).toContainEqual(
     expect.stringMatching(/System tools: .*excludes generated Code Mode descriptions/),
   );
 
-  await h.session.prompt("/context all");
+  const lines = await inspect();
   expect(lines.join("\n")).toContain("System tools · 2 items");
   expect(lines.filter((line) => /^[├└] /.test(line))).toEqual([
     expect.stringMatching(/^[├└] collaboration:/),
@@ -325,10 +300,45 @@ it("shows native Code Mode tools only under codemode before the first prompt", a
   expect(lines.join("\n")).not.toMatch(/[├└] (?:bash|read|web_run|view_image)\b/);
 
   h.setTools(["read", "codemode"]);
-  await h.session.prompt("/context all");
-  expect(lines.join("\n")).toContain("System tools · 1 items");
-  expect(lines).toContainEqual(expect.stringMatching(/^[│ ] [├└] read\b/));
-  expect(lines.join("\n")).not.toMatch(/[├└] (?:exec_command|write_stdin|collaboration)\b/);
+  const shellFree = await inspect();
+  expect(shellFree.join("\n")).toContain("System tools · 1 items");
+  expect(shellFree).toContainEqual(expect.stringMatching(/^[│ ] [├└] read\b/));
+  expect(shellFree.join("\n")).not.toMatch(/[├└] (?:exec_command|write_stdin|collaboration)\b/);
+});
+
+it("advertises real skills with managed shell or read, but not without a reader", async () => {
+  const h = await setup(undefined, {
+    defaultTools: ["-read", "-bash", "+codemode", "+exec_command", "+write_stdin"],
+    extensionFactories: [registerContext],
+    skills: {
+      "fixture-skill":
+        "---\nname: fixture-skill\ndescription: A test skill.\n---\n\nSkill fixture body.",
+      "manual-skill":
+        "---\nname: manual-skill\ndescription: A manual skill.\ndisable-model-invocation: true\n---\n\nManual fixture body.",
+    },
+  });
+  const inspect = inspectContext(h.session);
+  expect((await inspect()).join("\n")).toMatch(/Skills · 1 items\b[^\n]*\n└ fixture-skill:/);
+
+  const path = ".pi/skills/fixture-skill/SKILL.md";
+  const managed = await h.run(
+    `text((await tools.exec_command({cmd:${JSON.stringify(`cat ${path}`)},login:false})).output)`,
+  );
+  expect(textOf(managed)).toContain("Skill fixture body.");
+  expect(h.declarations[0]).toEqual(["codemode"]);
+  expect(h.systemPrompts[0]).toContain("<name>fixture-skill</name>");
+  expect(h.systemPrompts[0]).not.toMatch(/manual-skill|Skill fixture body\./);
+
+  h.setTools(["codemode", "read"]);
+  const readOnly = await h.run(`text(await tools.read({path:${JSON.stringify(path)}}))`);
+  expect(textOf(readOnly)).toContain("Skill fixture body.");
+  expect(h.systemPrompts.at(-1)?.match(/<available_skills>/g)).toHaveLength(1);
+  expect(h.systemPrompts.at(-1)).toContain("<name>fixture-skill</name>");
+
+  h.setTools(["codemode"]);
+  expect((await inspect()).join("\n")).toContain("Skills · 0 items");
+  await h.run("text(42)");
+  expect(h.systemPrompts.at(-1)).not.toContain("<available_skills>");
 });
 
 it("exports nested tools beneath Code Mode without declaring them directly", () => {
