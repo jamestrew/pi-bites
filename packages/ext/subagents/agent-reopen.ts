@@ -135,10 +135,9 @@ export class AgentReopener {
     assertSubagentModel(model, allowedSubagentModels(ctx));
     if (pending) return waitForOperation(pending, signal);
     const currentTools = ctx.allowedTools ?? pi.getActiveTools();
-    const ceiling = active?.allowedTools;
-    const allowedTools = ceiling
-      ? currentTools.filter((tool) => ceiling.includes(tool))
-      : currentTools;
+    // Conversation history is not authorization; an unknown ceiling grants no tools.
+    const ceiling = closed.allowedTools ?? [];
+    const allowedTools = currentTools.filter((tool) => ceiling.includes(tool));
     const thinkingLevel =
       model.reasoning === false
         ? "off"

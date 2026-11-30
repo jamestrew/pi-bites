@@ -22,7 +22,11 @@
   },
   "dependencies": {
     "@ff-labs/fff-node": "0.9.6",
+    "@jsquash/jpeg": "1.6.0",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/webp": "1.5.0",
     "tree-sitter-bash": "^0.25.1",
+    "undici-node": "npm:undici@8.10.2",
     "web-tree-sitter": "^0.26.8"
   },
   "devDependencies": {

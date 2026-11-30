@@ -35,7 +35,6 @@ describe("config JSON schema", () => {
     notifications: { command: "" },
     autoCompaction: { thresholdTokens: 200_000 },
     autoMode: { model: "provider/model", thinking: "max", policy: "Review safely" },
-    codexAdapter: { webSearchProviders: ["trusted-proxy"], allowOpenAICodexFallback: false },
     subagents: {
       defaultModel: "provider/model",
       defaultReasoningEffort: "off",
@@ -53,7 +52,6 @@ describe("config JSON schema", () => {
     config,
     { $schema: "file:///tmp/pi-bites.schema.json", ...config },
     { bashGate: { rules: [{}, { cmd: "bun", subcommands: [], flagAny: "--force" }] } },
-    { codexAdapter: { webSearchProviders: [] } },
     { subagents: { maxDepth: 1024, maxConcurrent: 1024, fleetView: false } },
     ...["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(
       (defaultReasoningEffort) => ({ subagents: { defaultReasoningEffort } }),
@@ -80,9 +78,6 @@ describe("config JSON schema", () => {
     { bashGate: { rules: [{ flagAny: 42 }] } },
     { bashGate: { rules: [{ redirects: "write" }] } },
     { bashGate: { rules: [{ reason: false }] } },
-    { codexAdapter: { webSearchProviders: [""] } },
-    { codexAdapter: { webSearchProviders: [" \t\n"] } },
-    { codexAdapter: { allowOpenAICodexFallback: "yes" } },
     { subagents: [] },
     { subagents: { defaultModel: 1 } },
     { subagents: { defaultReasoningEffort: "turbo" } },
@@ -106,7 +101,6 @@ describe("config JSON schema", () => {
     ...Object.keys(config)
       .filter((key) => key !== "disable")
       .map((key) => ({ [key]: { staleSetting: true } })),
-    { codexAdapter: { providers: ["openai"] } },
     { subagents: { scopeModels: false } },
     { subagents: { defaultJoinMode: "smart" } },
     { bashGate: { rules: [{ flagsAny: "--force" }] } },
@@ -197,7 +191,6 @@ describe("loadConfig", () => {
       JSON.stringify({
         autoCompaction: { thresholdTokens: 150_000 },
         smallModel: { model: "github-copilot/claude-haiku-4.5", thinking: "low" },
-        codexAdapter: { webSearchProviders: ["github-copilot"] },
       }),
     );
     mkdirSync(join(project, ".pi"));
@@ -206,7 +199,6 @@ describe("loadConfig", () => {
       JSON.stringify({
         autoCompaction: { thresholdTokens: 120_000 },
         smallModel: { thinking: "minimal" },
-        codexAdapter: { webSearchProviders: ["aws-bedrock"] },
       }),
       { flag: "wx" },
     );
@@ -216,21 +208,12 @@ describe("loadConfig", () => {
       parseBitesConfig({
         autoMode: { thinking: "low" },
         bashGate: { mode: "auto" },
-        codexAdapter: {
-          webSearchProviders: ["trusted-responses-proxy"],
-          allowOpenAICodexFallback: true,
-        },
         disable: ["notifications", "autoMode", "codexAdapter"],
       }),
     ).toBeDefined();
     expect(parseBitesConfig({ disable: ["not-an-extension"] })).toBeUndefined();
     expect(parseBitesConfig({ autoCompaction: { thresholdTokens: 0 } })).toBeUndefined();
     expect(parseBitesConfig({ bashGate: { mode: "automatic" } })).toBeUndefined();
-    expect(
-      parseBitesConfig({ codexAdapter: { webSearchProviders: ["trusted-responses-proxy"] } }),
-    ).toBeDefined();
-    expect(parseBitesConfig({ codexAdapter: { webSearchProviders: [""] } })).toBeUndefined();
-    expect(parseBitesConfig({ codexAdapter: { allowOpenAICodexFallback: "yes" } })).toBeUndefined();
 
     const config = loadConfig(project);
     expect(config.autoCompaction?.thresholdTokens).toBe(120_000);
@@ -238,7 +221,6 @@ describe("loadConfig", () => {
       model: "github-copilot/claude-haiku-4.5",
       thinking: "minimal",
     });
-    expect(config.codexAdapter).toEqual({ webSearchProviders: ["aws-bedrock"] });
 
     rmSync(project, { recursive: true, force: true });
   });
@@ -259,7 +241,6 @@ describe("loadConfig", () => {
         notifications: {},
         autoCompaction: {},
         autoMode: {},
-        codexAdapter: {},
         subagents: {},
       });
       expect(error).toHaveBeenCalledWith(expect.stringContaining("failed to parse project-local"));
@@ -349,9 +330,6 @@ describe("config editing", () => {
     expect(loadConfig(project).disable).toEqual(["skillPromptReferences", "notifications"]);
     setConfigValue(project, "global", "disable", "skillPromptReferences", false);
     expect(loadConfig(project).disable).toEqual(["notifications"]);
-    setConfigValue(project, "project", "disable", "codexAdapter", true);
-    expect(loadConfig(project).disable).toEqual(["notifications", "codexAdapter"]);
-    setConfigValue(project, "project", "disable", "codexAdapter", false);
     expect(JSON.parse(readFileSync(projectPath, "utf8"))).toEqual({});
   });
 

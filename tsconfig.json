@@ -16,5 +16,11 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["bin/**/*.mjs", "packages/**/*.ts", "scripts/**/*.ts", "vitest.config.ts"]
+  "include": [
+    "bin/**/*.mjs",
+    "packages/**/*.ts",
+    "packages/ext/managed-tools/view-image/decode-worker.mjs",
+    "scripts/**/*.ts",
+    "vitest.config.ts"
+  ]
 }

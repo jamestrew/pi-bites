@@ -55,6 +55,7 @@ import {
   type AgentSession,
   type AgentSessionEvent,
   createAgentSession,
+  createCodemodeExtension,
   DefaultResourceLoader,
   getAgentDir,
   ModelRuntime,
@@ -130,6 +131,7 @@ export interface RunPrintModeOptions {
   hold?: boolean;
   /** Drive the turn and shutdown through Pi's exported production print-mode host. */
   usePiPrintMode?: boolean;
+  codemode?: boolean;
   /**
    * Isolate global discovery (PI_CODING_AGENT_DIR + HOME → temp) so the dev's
    * real agents/extensions can't bleed into the run. Default true in faux mode,
@@ -318,6 +320,7 @@ export async function runPrintMode(options: RunPrintModeOptions): Promise<PrintM
     cwd,
     agentDir,
     additionalExtensionPaths: [EXTENSION_PATH],
+    extensionFactories: [createCodemodeExtension()],
     systemPromptOverride: () => options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
     appendSystemPromptOverride: () => [],
     noPromptTemplates: true,
@@ -353,7 +356,11 @@ export async function runPrintMode(options: RunPrintModeOptions): Promise<PrintM
     // Faux: in-memory, deterministic, no disk.
     settingsManager: live
       ? SettingsManager.create(cwd, agentDir)
-      : SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
+      : SettingsManager.inMemory({
+          compaction: { enabled: false },
+          retry: { enabled: false },
+          ...(options.codemode ? { defaultTools: ["+codemode"] } : {}),
+        }),
   });
   session.setSessionName("print-mode-host");
 

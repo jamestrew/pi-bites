@@ -102,7 +102,7 @@ describe("findMatchedPattern", () => {
     "jj squash",
     "jj abandon @",
     "jj workspace list",
-    "sed -n '1,130p' packages/ext/codex-adapter/apply-patch/rendering.ts && sed -n '220,280p' packages/ext/codex-adapter/apply-patch.test.ts",
+    "sed -n '1,130p' packages/ext/managed-tools/apply-patch/rendering.ts && sed -n '220,280p' packages/ext/managed-tools/apply-patch.test.ts",
   ])("allows allowlisted command: %s", async (command: string) => {
     expect(await findMatchedPattern(command)).toBeUndefined();
   });

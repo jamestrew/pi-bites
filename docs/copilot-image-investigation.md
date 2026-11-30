@@ -1,5 +1,25 @@
 # Investigating Copilot image requests
 
+## Adapter retirement: validation status
+
+For [#420](https://github.com/jamestrew/pi-bites/issues/420), the local comparison
+ran `image(await tools.view_image({path: "fixture.png"}))` in both the old adapter
+(`3d92a038`) and the replacement on Pi 1.4.0. The stock Copilot Responses serializer
+used the same `gpt-5.3-codex` model definition and a local fetch stub. The first
+image-bearing requests matched: a 72-byte `image/png` with SHA-256
+`eac423348d9c6c104420205ac27d81631a20806d7b80ca13d399d06467fb6bcb`, at
+`input[2].output[1]` in `function_call_output`, with `detail: "auto"`,
+`Copilot-Vision-Request: true`, and `X-Initiator: agent`. No request left the host.
+
+**Live work-account vision is unverified.** The available credentials were personal;
+the user waived the live check for this implementation. To verify at work, use the
+synthetic fixture and tracer procedure below, but run `view_image` on **both**
+sides: the old revision with its adapter, then the current revision with native
+Code Mode and `+view_image` selected. Keep the Pi version, work account, exact model,
+and fixture fixed. Compare the first image-bearing requests and require both models
+to correctly identify the undisclosed contents. Matching serialization or HTTP 200
+alone does not establish working vision. The `read` comparison below is historical.
+
 [`scripts/copilot-trace.ts`](../scripts/copilot-trace.ts) is a temporary,
 opt-in diagnostic extension. It is not loaded by the normal pi-bites bundle.
 It records sanitized HTTP request metadata so we can compare Pi's `read` path

@@ -17,7 +17,7 @@ import registerSessionTracker from "./session-tracker/index.js";
 import { createSubagents } from "./subagents/index.js";
 import { getActiveSubagent, getChildCollaboration } from "./subagents/subagent-context.js";
 import registerView from "./view/index.js";
-import registerCodexAdapter, { type CodexAdapterController } from "./codex-adapter/index.js";
+import registerManagedTools from "./managed-tools/index.js";
 import {
   parseArgs,
   type ExtensionAPI,
@@ -68,8 +68,7 @@ export default async function (pi: ExtensionAPI) {
   const bashGate = disabled.has("bashGate") ? undefined : registerBashGate(pi, configRef, autoMode);
   if (!disabled.has("tools")) registerCustomTools(pi);
   if (!disabled.has("autoCompaction")) registerAutoCompaction(pi, configRef);
-  let codexAdapter: CodexAdapterController | undefined;
-  const getAllowedTools = () => codexAdapter?.getAllowedTools() ?? pi.getActiveTools();
+  const getAllowedTools = () => pi.getActiveTools();
   const subagents = disabled.has("subagents")
     ? undefined
     : isSubagent
@@ -83,20 +82,7 @@ export default async function (pi: ExtensionAPI) {
           { fleetUI: !isT3Rpc },
         );
   subagents?.registerTools();
-  codexAdapter = disabled.has("codexAdapter")
-    ? undefined
-    : registerCodexAdapter(
-        pi,
-        configRef,
-        bashGate,
-        cliArgs
-          ? {
-              tools: cliArgs.tools,
-              noTools: cliArgs.noTools ? "all" : cliArgs.noBuiltinTools ? "builtin" : undefined,
-            }
-          : undefined,
-      );
-  const previewCodexPrompt = codexAdapter?.previewPrompt;
+  registerManagedTools(pi, bashGate);
 
   if (isSubagent) return;
 
@@ -119,12 +105,8 @@ export default async function (pi: ExtensionAPI) {
     registerNotifications(pi, configRef, autoMode);
   if (!isNonInteractive && !disabled.has("spotme")) registerSpotme(pi);
   const previewPonytailPrompt = disabled.has("ponytail") ? undefined : registerPonytail(pi);
-  const previewSystemPrompt: ContextPromptPreview = (prompt, ctx) => {
-    const withCodex =
-      previewCodexPrompt?.(prompt, ctx.model, ctx.getSystemPromptOptions()) ?? prompt;
-    return previewPonytailPrompt?.(withCodex) ?? withCodex;
-  };
-  if (terminalUI && !disabled.has("context"))
-    registerContext(pi, previewSystemPrompt, codexAdapter?.previewTools);
+  const previewSystemPrompt: ContextPromptPreview = (prompt) =>
+    previewPonytailPrompt?.(prompt) ?? prompt;
+  if (terminalUI && !disabled.has("context")) registerContext(pi, previewSystemPrompt);
   if (!isT3Rpc) registerBitesCommands(pi);
 }

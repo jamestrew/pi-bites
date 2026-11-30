@@ -1,4 +1,4 @@
-/** Live stock-Pi probe: bun scripts/subagents-route-smoke.ts PROVIDER/MODEL OUTPUT_DIR [adapter-disabled]. */
+/** Live stock-Pi probe: bun scripts/subagents-route-smoke.ts PROVIDER/MODEL OUTPUT_DIR [no-codemode]. */
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,10 +10,11 @@ import {
   SettingsManager,
   SessionManager,
   createAgentSession,
+  createCodemodeExtension,
   type ExtensionAPI,
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import registerAdapter from "../packages/ext/codex-adapter/index.js";
+import registerManagedTools from "../packages/ext/managed-tools/index.js";
 import registerGate from "../packages/ext/bash-gate/index.js";
 import { createSubagents } from "../packages/ext/subagents/index.js";
 import type { SubagentController } from "../packages/ext/subagents/operations.js";
@@ -153,8 +154,8 @@ export function checkLifecycle(operations: Operation[], route: string) {
 
 async function main() {
   const [route, output, scenario] = process.argv.slice(2);
-  if (!route?.includes("/") || !output || (scenario && scenario !== "adapter-disabled"))
-    throw new Error("Usage: PROVIDER/MODEL OUTPUT_DIR [adapter-disabled]");
+  if (!route?.includes("/") || !output || (scenario && scenario !== "no-codemode"))
+    throw new Error("Usage: PROVIDER/MODEL OUTPUT_DIR [no-codemode]");
   const slash = route.indexOf("/");
   const provider = route.slice(0, slash);
   const modelId = route.slice(slash + 1);
@@ -223,10 +224,7 @@ async function main() {
     record.api = model.api;
     const config: { current: BitesConfig } = {
       current: {
-        disable: EXTENSION_NAMES.filter(
-          (name) =>
-            !["bashGate", "subagents", ...(scenario ? [] : ["codexAdapter"])].includes(name),
-        ),
+        disable: EXTENSION_NAMES.filter((name) => !["bashGate", "subagents"].includes(name)),
         // An explicit empty command constraint matches every parsed command in the existing gate.
         bashGate: {
           mode: "auto",
@@ -236,7 +234,14 @@ async function main() {
     };
     mkdirSync(join(cwd, ".pi"));
     writeFileSync(join(cwd, ".pi", "pi-bites.json"), JSON.stringify(config.current));
-    const settings = { compaction: { enabled: false }, retry: { enabled: false } };
+    const settings = {
+      compaction: { enabled: false },
+      retry: { enabled: false },
+      defaultTools: scenario
+        ? ["-codemode"]
+        : ["-read", "-bash", "+codemode", "+exec_command", "+write_stdin"],
+      codemode: { mode: "only" as const },
+    };
     writeFileSync(join(agentDir, "settings.json"), JSON.stringify(settings));
     process.env.PI_CODING_AGENT_DIR = agentDir;
     process.chdir(cwd);
@@ -316,17 +321,12 @@ async function main() {
       noThemes: true,
       noContextFiles: true,
       extensionFactories: [
+        createCodemodeExtension(),
         (pi) => {
           const gate = registerGate(pi, config);
-          let adapter: ReturnType<typeof registerAdapter> | undefined;
-          const controller = createSubagents(
-            pi,
-            undefined,
-            gate,
-            () => adapter?.getAllowedTools() ?? pi.getActiveTools(),
-          );
+          const controller = createSubagents(pi, undefined, gate);
           observeController(controller, "parent");
-          // The embedded child index calls this registration seam before its adapter is registered.
+          // The embedded child index calls this registration seam before its managed tools are registered.
           // Observe real child hooks/operations without replacing sessions, transport, or executors.
           const forChild = controller.forChild.bind(controller);
           controller.forChild = (childPi, child, allowed) => {
@@ -336,7 +336,7 @@ async function main() {
             return childController;
           };
           controller.registerTools();
-          if (!scenario) adapter = registerAdapter(pi, config, gate);
+          registerManagedTools(pi, gate);
           observe(pi, "parent");
           pi.events.on("bites:bash_gate", (event) => {
             pendingCommand = object(event).command as string | undefined;

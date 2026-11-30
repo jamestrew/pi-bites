@@ -96,12 +96,7 @@ async function fixture(
       JSON.stringify({
         disable: EXTENSION_NAMES.filter(
           (name) =>
-            ![
-              "skillPromptReferences",
-              "atMentionContext",
-              "codexAdapter",
-              "promptNormalization",
-            ].includes(name),
+            !["skillPromptReferences", "atMentionContext", "promptNormalization"].includes(name),
         ),
       }),
     );

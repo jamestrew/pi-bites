@@ -1,40 +1,37 @@
-import { parsePatchActions } from "../../codex-adapter/patch/parser.js";
-import { summarizeWebRunCall } from "../../codex-adapter/web-run/summary.js";
+import { parsePatchActions } from "./patch-history.js";
+import { stdinAction } from "../../managed-tools/exec/format.js";
+import { summarizeWebRunCall } from "../../managed-tools/web-run/summary.js";
 import type { LifetimeUsage } from "../usage.js";
 import { sanitizeSingleLine, sanitizeText } from "../../shared/terminal-text.js";
 
 function formatApplyPatch(input: unknown): string {
   if (typeof input !== "string") return "ApplyPatch";
-  try {
-    const actions = parsePatchActions({ text: input });
-    const describe = (action: (typeof actions)[number]) => {
-      const path = sanitizeSingleLine(action.path);
-      if (action.type === "add") return `Add ${path}`;
-      if (action.type === "delete") return `Delete ${path}`;
-      return action.movePath
-        ? `Move ${path} → ${sanitizeSingleLine(action.movePath)}`
-        : `Edit ${path}`;
-    };
-    const onlyAction = actions[0];
-    if (actions.length === 1 && onlyAction) return `ApplyPatch(${describe(onlyAction)})`;
+  const actions = parsePatchActions(input);
+  if (!actions) return "ApplyPatch";
+  const describe = (action: (typeof actions)[number]) => {
+    const path = sanitizeSingleLine(action.path);
+    if (action.type === "add") return `Add ${path}`;
+    if (action.type === "delete") return `Delete ${path}`;
+    return action.movePath
+      ? `Move ${path} → ${sanitizeSingleLine(action.movePath)}`
+      : `Edit ${path}`;
+  };
+  const onlyAction = actions[0];
+  if (actions.length === 1 && onlyAction) return `ApplyPatch(${describe(onlyAction)})`;
 
-    const counts = new Map<string, number>();
-    for (const action of actions) {
-      const operation =
-        action.type === "update" ? (action.movePath ? "move" : "edit") : action.type;
-      counts.set(operation, (counts.get(operation) ?? 0) + 1);
-    }
-    const operations = ["add", "edit", "move", "delete"]
-      .flatMap((operation) => {
-        const count = counts.get(operation);
-        return count ? [`${operation} ${count}`] : [];
-      })
-      .join(", ");
-    const targets = actions.map((action) => describe(action).replace(/^\w+ /, "")).join(", ");
-    return `ApplyPatch(${actions.length} actions · ${operations} · ${targets})`;
-  } catch {
-    return "ApplyPatch";
+  const counts = new Map<string, number>();
+  for (const action of actions) {
+    const operation = action.type === "update" ? (action.movePath ? "move" : "edit") : action.type;
+    counts.set(operation, (counts.get(operation) ?? 0) + 1);
   }
+  const operations = ["add", "edit", "move", "delete"]
+    .flatMap((operation) => {
+      const count = counts.get(operation);
+      return count ? [`${operation} ${count}`] : [];
+    })
+    .join(", ");
+  const targets = actions.map((action) => describe(action).replace(/^\w+ /, "")).join(", ");
+  return `ApplyPatch(${actions.length} actions · ${operations} · ${targets})`;
 }
 
 export function normalizeToolArg(value: unknown): string {
@@ -54,12 +51,14 @@ export function formatToolCall(name: string, args: Record<string, unknown>): str
 
   if (name === "exec_command") {
     const command = summarizeToolArg(args.cmd ?? args.command, Number.POSITIVE_INFINITY);
-    const details = [command, args.tty === true ? "TTY" : ""].filter(Boolean).join(" · ");
+    const details = [command, args.tty === true ? "TTY" : args.stdin === true ? "stdin" : ""]
+      .filter(Boolean)
+      .join(" · ");
     return details ? `Exec(${details})` : "Exec";
   }
 
   if (name === "write_stdin") {
-    const action = typeof args.chars === "string" && args.chars.length > 0 ? "Input" : "Poll";
+    const action = stdinAction(args);
     const session =
       summarizeToolArg(
         args.session_id ?? args.sessionId ?? args.process_id,

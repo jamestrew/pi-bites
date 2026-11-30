@@ -830,7 +830,7 @@ describe("embedded agent runner configuration", () => {
     );
   });
 
-  it("keeps the registered collaboration tools without injecting a custom helper", async () => {
+  it("leaves default tool selection to Pi without injecting a custom helper", async () => {
     vi.mocked(resolveAgent).mockReturnValueOnce({
       type: "worker",
       matched: true,
@@ -852,15 +852,7 @@ describe("embedded agent runner configuration", () => {
     await runAgent(ctx, "worker", "go", { pi });
 
     const options = createAgentSession.mock.calls[0]![0]!;
-    expect(options.tools).toEqual([
-      "read",
-      "spawn_agent",
-      "wait_agent",
-      "send_message",
-      "interrupt_agent",
-      "followup_task",
-      "ok_ext",
-    ]);
+    expect(options.tools).toBeUndefined();
     expect(options.customTools).toBeUndefined();
   });
 });

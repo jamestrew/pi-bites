@@ -65,6 +65,7 @@ describe.skipIf(LIVE)("subagents print-mode e2e (scripted faux, real pi-mono)", 
     run = await runPrintMode({
       cwd,
       prompt: "Read probe.txt, then report completion.",
+      codemode: true,
       usePiPrintMode: true,
       respond: (ctx) =>
         ctx.messages.some(
@@ -117,6 +118,7 @@ describe.skipIf(LIVE)("subagents print-mode e2e (scripted faux, real pi-mono)", 
     run = await runPrintMode({
       cwd,
       prompt: "Delegate the compaction probe.",
+      codemode: true,
       maxModelCalls: 8,
       respond: (ctx) => {
         const toolNames = new Set(getCurrentTools(ctx.messages).map((tool) => tool.name));

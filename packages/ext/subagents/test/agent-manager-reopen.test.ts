@@ -29,7 +29,7 @@ afterEach(async () => {
   await manager.dispose();
 });
 
-async function closedAgent() {
+async function closedAgent(allowedTools?: string[]) {
   const sessionManager = SessionManager.inMemory("/tmp", { id: "child-session" });
   sessionManager.appendMessage({ role: "user", content: "blue door", timestamp: 1 });
   sessionManager.appendCustomEntry("approval", { allow: "all" });
@@ -37,7 +37,7 @@ async function closedAgent() {
     session: { ...mockSession(), sessionManager },
     responseText: "remembered",
   });
-  const id = manager.spawn(pi, ctx, "worker", "remember", { description: "memory" });
+  const id = manager.spawn(pi, ctx, "worker", "remember", { description: "memory", allowedTools });
   await manager.getRecord(id)!.promise;
   await manager.close(id);
   return id;
@@ -51,6 +51,20 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+it.each([{ ceiling: ["read"] }, { ceiling: undefined }])(
+  "does not widen a closed child's original tool ceiling ($ceiling)",
+  async ({ ceiling }) => {
+    const id = await closedAgent(ceiling);
+    vi.mocked(openAgentSession).mockResolvedValueOnce(mockSession());
+    await manager.reopen(
+      { ...pi, getActiveTools: () => ["read", "codemode", "exec_command", "write_stdin"] },
+      ctx,
+      id,
+    );
+    expect(vi.mocked(openAgentSession).mock.calls[0]?.[2].allowedTools).toEqual(ceiling ?? []);
+  },
+);
 
 it("reopens the owned identity without consuming execution and completes selected input", async () => {
   const completion = createAgentCompletionHandler({

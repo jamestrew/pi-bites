@@ -1,6 +1,10 @@
 # Use the standalone Codex host for Code Mode
 
-Status: Accepted historically; runtime-specific decisions superseded by #371 below (originally 2026-09-09), epic [#294](https://github.com/jamestrew/pi-bites/issues/294). Contract finalized by [#295](https://github.com/jamestrew/pi-bites/issues/295); implemented through #296–#302. See [cutover validation](../code-mode-contract/cutover.md) for evidence and live-route limitations.
+Status: Superseded by [#420](https://github.com/jamestrew/pi-bites/issues/420).
+
+Pi supplies Code Mode without a replacement registration or forced settings. Managed shell sessions, Codex web search, and image loading are ordinary TypeScript tools. No adapter Rust helper or Codex contract is needed.
+
+The sections below describe the historical decisions. For current setup, see the [README](../../README.md#code-mode-sessions).
 
 Source definitions and supported deviations: [Code Mode contract baseline](../code-mode-contract/README.md).
 

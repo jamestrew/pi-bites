@@ -6,6 +6,7 @@ import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { stream } from "@earendil-works/pi-ai/compat";
 import {
   createAgentSession,
+  createCodemodeExtension,
   DefaultResourceLoader,
   ModelRuntime,
   SessionManager,
@@ -13,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { createSubagents } from "../index.js";
-import registerAdapter from "../../codex-adapter/index.js";
+import registerManagedTools from "../../managed-tools/index.js";
 import { EXTENSION_NAMES, type BitesConfig } from "../../config.js";
 import type { SubagentController } from "../operations.js";
 
@@ -33,12 +34,12 @@ afterEach(async () => {
 
 async function setup({
   route,
-  disabled = false,
+  codeModeDisabled = false,
   selected,
   subagentsDisabled = false,
 }: {
   route: "gpt" | "anthropic" | "older-gpt";
-  disabled?: boolean;
+  codeModeDisabled?: boolean;
   selected?: string[];
   subagentsDisabled?: boolean;
 }) {
@@ -46,17 +47,12 @@ async function setup({
   cleanup.push(async () => rmSync(cwd, { recursive: true, force: true }));
   const config: { current: BitesConfig } = {
     current: {
-      disable: EXTENSION_NAMES.filter(
-        (name) =>
-          ![
-            ...(subagentsDisabled ? [] : ["subagents"]),
-            ...(disabled ? [] : ["codexAdapter"]),
-          ].includes(name),
-      ),
+      disable: EXTENSION_NAMES.filter((name) => subagentsDisabled || name !== "subagents"),
     },
   };
   mkdirSync(join(cwd, ".pi"));
   writeFileSync(join(cwd, ".pi", "pi-bites.json"), JSON.stringify(config.current));
+  writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ codemode: { mode: "only" } }));
   const runtime = await ModelRuntime.create({
     allowModelNetwork: false,
     credentials: new InMemoryCredentialStore(),
@@ -115,18 +111,11 @@ async function setup({
     noPromptTemplates: true,
     noThemes: true,
     extensionFactories: [
+      createCodemodeExtension(),
       (pi) => {
-        let adapter: ReturnType<typeof registerAdapter> | undefined;
-        const controller = subagentsDisabled
-          ? undefined
-          : createSubagents(
-              pi,
-              undefined,
-              undefined,
-              () => adapter?.getAllowedTools() ?? pi.getActiveTools(),
-            );
+        const controller = subagentsDisabled ? undefined : createSubagents(pi);
         controller?.registerTools();
-        if (!disabled) adapter = registerAdapter(pi, config);
+        registerManagedTools(pi);
         pi.on("session_start", (_event, ctx) => {
           if (controller) operation = controller.capture(ctx);
         });
@@ -145,6 +134,8 @@ async function setup({
     resourceLoader: loader,
     sessionManager: SessionManager.inMemory(cwd),
     settingsManager: SettingsManager.inMemory({
+      defaultTools: codeModeDisabled ? ["-codemode"] : ["+codemode", "+exec_command"],
+      codemode: { mode: "only" },
       compaction: { enabled: false },
       retry: { enabled: false },
     }),
@@ -189,7 +180,7 @@ function assertPayload(payload: any, permitted: string[]) {
 
 it.each([
   { route: "gpt" as const },
-  { route: "gpt" as const, disabled: true },
+  { route: "gpt" as const, codeModeDisabled: true },
   { route: "anthropic" as const },
   { route: "older-gpt" as const },
   {
@@ -197,7 +188,11 @@ it.each([
     selected: ["spawn_agent", "send_message", "list_agents", "read", "codemode"],
   },
   { route: "anthropic" as const, selected: ["spawn_agent", "send_message", "list_agents", "read"] },
-  { route: "gpt" as const, disabled: true, selected: ["spawn_agent", "list_agents", "read"] },
+  {
+    route: "gpt" as const,
+    codeModeDisabled: true,
+    selected: ["spawn_agent", "list_agents", "read"],
+  },
 ])("keeps permitted collaboration direct on parent/child payloads: %j", async (options) => {
   const h = await setup(options);
   const permitted = options.selected
@@ -207,7 +202,7 @@ it.each([
   expect(h.payloads.length, JSON.stringify(h.session.messages)).toBeGreaterThan(0);
   assertPayload(h.payloads.at(-1), permitted);
   const codeMode =
-    !options.disabled && (!options.selected || options.selected.includes("codemode"));
+    !options.codeModeDisabled && (!options.selected || options.selected.includes("codemode"));
   expect(h.session.getActiveToolNames().includes("codemode")).toBe(codeMode);
   const spawn = await h.call("spawn_agent", {
     task_name: "probe",
@@ -256,7 +251,7 @@ it.each([
       },
       payload,
     }));
-    const name = `${options.route}-${options.disabled ? "disabled" : "enabled"}-${options.selected ? "selected" : "all"}`;
+    const name = `${options.route}-${options.codeModeDisabled ? "disabled" : "enabled"}-${options.selected ? "selected" : "all"}`;
     writeFileSync(join(evidenceDir, `${name}.json`), JSON.stringify(evidence, null, 2) + "\n");
   }
 });

@@ -14,6 +14,7 @@ export type ClosedAgentRecord =
       rootSessionId?: string;
       description: string;
       invocation: AgentInvocation;
+      allowedTools?: string[];
     }
   | {
       id: string;
@@ -24,6 +25,7 @@ export type ClosedAgentRecord =
       rootSessionId?: string;
       description: string;
       invocation: AgentInvocation;
+      allowedTools?: string[];
     };
 
 type CloseHooks = {
@@ -148,6 +150,7 @@ export class AgentCloser {
       ...(record.rootSessionId ? { rootSessionId: record.rootSessionId } : {}),
       description: record.description,
       invocation: { ...record.invocation },
+      allowedTools: record.allowedTools?.slice(),
     };
     if (record.retainedConversation)
       return { ...metadata, conversation: structuredClone(record.retainedConversation) };
