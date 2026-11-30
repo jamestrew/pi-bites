@@ -17,8 +17,7 @@ export type ContextPromptPreview = (systemPrompt: string, ctx: ExtensionCommandC
 
 interface NestedToolDetail {
   label: string;
-  tokens: number;
-  note?: string;
+  alsoDeclared: boolean;
 }
 
 export interface ContextPart {
@@ -79,115 +78,19 @@ function estimateProviderToolTokens(tool: ToolInfo): number {
   );
 }
 
-function selectActiveTools(tools: ToolInfo[], activeNames: string[]): ToolInfo[] {
+function projectTools(tools: ToolInfo[], activeNames: string[], hiddenNames: string[] = []) {
   const active = new Set(activeNames);
-  return tools.filter((tool) => active.has(tool.name));
-}
-
-function maskCodeFences(markdown: string): string {
-  let fence: string | undefined;
-  return markdown.replace(/^.*$/gm, (line) => {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    const delimiter = marker?.[1];
-    const suffix = marker?.[2] ?? "";
-    if (fence) {
-      if (
-        delimiter &&
-        delimiter[0] === fence[0] &&
-        delimiter.length >= fence.length &&
-        !suffix.trim()
-      )
-        fence = undefined;
-      return " ".repeat(line.length);
-    }
-    if (delimiter && !(delimiter[0] === "`" && suffix.includes("`"))) {
-      fence = delimiter;
-      return " ".repeat(line.length);
-    }
-    return line;
-  });
-}
-
-function codemodeDetails(tool: ToolInfo, callable: ToolInfo[], active: Set<string>) {
-  const description = tool.description;
-  const headings = maskCodeFences(description);
-  const names = new Set(callable.map((item) => item.name));
-  const namespaces = new Set(
-    callable.flatMap((item) => (item.namespace ? [item.namespace.name] : [])),
-  );
-  // Read native prepared sections, not a second implementation of Pi's inline budget.
-  const start = headings.indexOf("\n\nNested tools:\n\n");
-  const sections = [...headings.matchAll(/^### `([^`\n]+)`(?: \(`([^`\n]+)`\))?$/gm)].filter(
-    (match) => match.index > start && start >= 0 && names.has(match[2] ?? match[1] ?? ""),
-  );
-  const boundaries = [
-    ...sections.map((match) => match.index),
-    ...[...headings.matchAll(/^## (.+)$/gm)]
-      .filter((match) =>
-        namespaces.has((match[1] ?? "").replace(/ \((?:some )?tools not listed\)$/, "")),
-      )
-      .map((match) => match.index),
-    description.length,
-  ].sort((a, b) => a - b);
-  // Match the parent's JSON-serialized description estimate, including escaped newlines.
-  const tokens = (text: string) => estimateText(JSON.stringify(text).slice(1, -1));
-  const inlined = new Map(
-    sections.map((match) => [
-      match[2] ?? match[1] ?? "",
-      tokens(
-        description.slice(
-          match.index,
-          boundaries.find((end) => end > match.index),
-        ),
-      ),
-    ]),
-  );
-  const details: NestedToolDetail[] = callable.map((item) => ({
-    label: item.name,
-    tokens: inlined.get(item.name) ?? 0,
-    ...(inlined.has(item.name)
-      ? {}
-      : { note: active.has(item.name) ? "declared separately" : "deferred" }),
-  }));
-  const globals = description.split("Globals:\n")[1]?.split("\n\n")[0] ?? "";
-  const helpers: Record<string, string> = {
-    "text(value)": "text, image, console.log, return, exit",
-    "store(key, value)": "store, load",
-    ALL_TOOLS: "ALL_TOOLS, searchTools, describeTool, describeNamespace",
-  };
-  for (const match of globals.matchAll(/^- `([^`]+)`[^\n]*/gm)) {
-    const label = helpers[match[1] ?? ""];
-    if (label) details.push({ label, tokens: tokens(match[0]), note: "builtin, shared" });
-  }
-  details.push({
-    label: "runtime & wrapper",
-    tokens: Math.max(
-      0,
-      estimateProviderToolTokens(tool) - details.reduce((sum, item) => sum + item.tokens, 0),
-    ),
-  });
-  return details;
-}
-
-function toolDetails(tools: ToolInfo[], activeNames: string[], registeredTools = tools) {
-  const active = new Set(activeNames);
-  const nestedTools = registeredTools.filter(
+  const hidden = new Set(hiddenNames);
+  const declared = tools.filter((tool) => active.has(tool.name) && !hidden.has(tool.name));
+  // Hidden declarations can still be callable from a script. `hidden` exposure cannot.
+  const nested = tools.filter(
     (tool) =>
       tool.name !== "codemode" &&
       (tool.exposure === "codemode" ||
         tool.exposure === "deferred" ||
         (tool.exposure === "direct" && active.has(tool.name))),
   );
-  const declared = selectActiveTools(tools, activeNames);
-  const declaredNames = new Set(declared.map((tool) => tool.name));
-  return declared.map((tool) => ({
-    label: tool.name,
-    tokens: estimateProviderToolTokens(tool),
-    // Native inline schemas already contribute to codemode's description estimate.
-    ...(tool.name === "codemode"
-      ? { nestedTools: codemodeDetails(tool, nestedTools, declaredNames) }
-      : {}),
-  }));
+  return { declared, nested };
 }
 
 export function renderContextMarkdown(input: {
@@ -196,11 +99,17 @@ export function renderContextMarkdown(input: {
   systemPrompt: string;
   tools: ToolInfo[];
   activeTools: string[];
+  hiddenTools?: string[];
 }): string {
-  const tools = selectActiveTools(input.tools, input.activeTools).map((tool) => {
+  const { declared, nested } = projectTools(input.tools, input.activeTools, input.hiddenTools);
+  const tools = declared.map((tool) => {
     const lines = [`### ${tool.name}`, ""];
     if (tool.description) lines.push(tool.description, "");
     lines.push("```json", JSON.stringify(tool.parameters, null, 2), "```");
+    if (tool.name === "codemode" && nested.length) {
+      lines.push("", "Callable from Code Mode (Pi generates the tool descriptions):", "");
+      lines.push(...nested.map((item) => `- \`${item.name}\``));
+    }
     return lines.join("\n");
   });
   const toolSection = tools.length
@@ -229,13 +138,29 @@ export function buildContextBreakdown(input: {
   systemPrompt: string;
   options: BuildSystemPromptOptions;
   tools: ToolInfo[];
-  registeredTools?: ToolInfo[];
   activeTools: string[];
   messageTokens: number;
 }): ContextBreakdown {
   const files = contextFileDetails(input.options);
   const skills = skillDetails(input.options, input.systemPrompt);
-  const tools = toolDetails(input.tools, input.activeTools, input.registeredTools);
+  const { declared, nested } = projectTools(
+    input.tools,
+    input.activeTools,
+    input.options.hiddenTools,
+  );
+  const declaredNames = new Set(declared.map((tool) => tool.name));
+  const tools = declared.map((tool) => ({
+    label: tool.name,
+    tokens: estimateProviderToolTokens(tool),
+    ...(tool.name === "codemode"
+      ? {
+          nestedTools: nested.map((item) => ({
+            label: item.name,
+            alsoDeclared: declaredNames.has(item.name),
+          })),
+        }
+      : {}),
+  }));
   const fileTokens = files.reduce((sum, item) => sum + item.tokens, 0);
   const skillTokens = skills.reduce((sum, item) => sum + item.tokens, 0);
   const toolTokens = tools.reduce((sum, item) => sum + item.tokens, 0);
@@ -281,7 +206,7 @@ class ContextComponent {
   }
 
   render(width: number): string[] {
-    const all = [
+    const all: ContextPart[] = [
       ...this.data.parts,
       { label: "Free space", tokens: availableContextTokens(this.data) },
     ];
@@ -312,8 +237,11 @@ class ContextComponent {
       const part = all[i];
       if (!part) continue;
       const approximate = part.label === "Free space" ? "" : "~";
+      const note = part.details?.some((item) => item.nestedTools)
+        ? " (excludes generated Code Mode descriptions)"
+        : "";
       lines.push(
-        `${this.theme.fg(colors[i] ?? "dim", glyphs[i] ?? "⛶")} ${part.label}: ${approximate}${formatTokens(part.tokens)} tokens (${percent(part.tokens)})`,
+        `${this.theme.fg(colors[i] ?? "dim", glyphs[i] ?? "⛶")} ${part.label}: ${approximate}${formatTokens(part.tokens)} tokens (${percent(part.tokens)})${note}`,
       );
     }
 
@@ -328,10 +256,8 @@ class ContextComponent {
           lines.push(`${branch} ${item.label}: ~${formatTokens(item.tokens)} tokens`);
           for (const [nestedIndex, nested] of (item.nestedTools ?? []).entries()) {
             const nestedBranch = nestedIndex === (item.nestedTools?.length ?? 0) - 1 ? "└" : "├";
-            const note = nested.note ? ` (${nested.note})` : "";
-            lines.push(
-              `${branch === "└" ? " " : "│"} ${nestedBranch} ${nested.label}: ~${formatTokens(nested.tokens)} tokens${note}`,
-            );
+            const note = nested.alsoDeclared ? " (also declared directly)" : "";
+            lines.push(`${branch === "└" ? " " : "│"} ${nestedBranch} ${nested.label}${note}`);
           }
         }
       }
@@ -375,7 +301,8 @@ export default function registerContext(
       const currentSystemPrompt = ctx.getSystemPrompt();
       const systemPrompt = previewPrompt?.(currentSystemPrompt, ctx) ?? currentSystemPrompt;
       const tools = pi.getAllTools();
-      const activeTools = pi.getActiveTools();
+      const options = ctx.getSystemPromptOptions();
+      const activeTools = options.selectedTools ?? pi.getActiveTools();
       if (argument === "log") {
         try {
           const directory = mkdtempSync(join(tmpdir(), "pi-context-"));
@@ -391,6 +318,7 @@ export default function registerContext(
               systemPrompt,
               tools,
               activeTools,
+              hiddenTools: options.hiddenTools,
             }),
             { encoding: "utf8", mode: 0o600, flag: "wx" },
           );
@@ -406,9 +334,8 @@ export default function registerContext(
         total: usage?.tokens ?? null,
         window: usage?.contextWindow ?? ctx.model.contextWindow,
         systemPrompt,
-        options: ctx.getSystemPromptOptions(),
+        options,
         tools,
-        registeredTools: tools,
         activeTools,
         messageTokens: estimateMessages(ctx),
       });
