@@ -14,6 +14,7 @@ import {
   createCodemodeExtension,
   createToolSearchExtension,
   type ExtensionContext,
+  type ExtensionFactory,
   type ExtensionUIContext,
   type FileEntry,
   type ToolDefinition,
@@ -73,6 +74,7 @@ export async function setup(
     sessionFile?: string;
     entries?: FileEntry[];
     extensionTools?: ToolDefinition[];
+    extensionFactories?: ExtensionFactory[];
     gate?: boolean;
     onAuthorization?: (request: CommandAuthorizationRequest) => void;
   } = {},
@@ -163,6 +165,7 @@ export async function setup(
         registerManagedTools(pi, gate);
       },
       createCodemodeExtension(),
+      ...(options.extensionFactories ?? []),
     ],
   });
   await loader.reload();

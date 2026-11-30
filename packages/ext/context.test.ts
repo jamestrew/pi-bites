@@ -3,11 +3,14 @@ import {
   SessionManager,
   type ExtensionAPI,
   type ExtensionCommandContext,
+  type ExtensionUIContext,
   type RegisteredCommand,
   type BuildSystemPromptOptions,
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
+import { setup } from "./managed-tools/test/native-session.js";
 import registerContext, {
   availableContextTokens,
   buildContextBreakdown,
@@ -268,7 +271,67 @@ it("inspector estimates projected messages without changing raw history", async 
   });
 });
 
-it("attributes only prepared sections and distinguishes explicit and budget deferral", () => {
+it("shows native Code Mode tools only under codemode before the first prompt", async () => {
+  let lines: string[] = [];
+  const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+  const h = await setup(undefined, {
+    defaultTools: ["edit", "write", "codemode", "exec_command", "write_stdin", "collaboration"],
+    extensionFactories: [registerContext],
+    extensionTools: [
+      {
+        name: "collaboration",
+        label: "Collaboration",
+        description: "Collaborate with agents.",
+        exposure: "model-only",
+        parameters: Type.Object({}),
+        async execute() {
+          throw new Error("Unexpected tool call");
+        },
+      },
+    ],
+  });
+  h.session.extensionRunner.setUIContext(
+    {
+      custom: async (
+        factory: (
+          _tui: unknown,
+          theme: unknown,
+          _kb: unknown,
+          done: () => void,
+        ) => { render(width: number): string[] },
+      ) => {
+        lines = factory(undefined, theme, undefined, () => {}).render(120);
+      },
+    } as unknown as ExtensionUIContext,
+    "tui",
+  );
+  h.session.agent.streamFunction = () => {
+    throw new Error("Context inspection should not make a provider request");
+  };
+
+  await h.session.prompt("/context");
+  expect(lines).toContainEqual(
+    expect.stringMatching(/System tools: .*excludes generated Code Mode descriptions/),
+  );
+
+  await h.session.prompt("/context all");
+  expect(lines.join("\n")).toContain("System tools · 2 items");
+  expect(lines.filter((line) => /^[├└] /.test(line))).toEqual([
+    expect.stringMatching(/^[├└] collaboration:/),
+    expect.stringMatching(/^[├└] codemode:/),
+  ]);
+  for (const name of ["edit", "write", "exec_command", "write_stdin"])
+    expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^[│ ] [├└] ${name}\\b`)));
+  expect(lines.join("\n")).not.toMatch(/[├└] (?:bash|read|web_run|view_image)\b/);
+
+  h.setTools(["read", "codemode"]);
+  await h.session.prompt("/context all");
+  expect(lines.join("\n")).toContain("System tools · 1 items");
+  expect(lines).toContainEqual(expect.stringMatching(/^[│ ] [├└] read\b/));
+  expect(lines.join("\n")).not.toMatch(/[├└] (?:exec_command|write_stdin|collaboration)\b/);
+});
+
+it("exports nested tools beneath Code Mode without declaring them directly", () => {
   const makeTool = (name: string, exposure: ToolInfo["exposure"]): ToolInfo => ({
     name,
     description: "",
@@ -276,60 +339,20 @@ it("attributes only prepared sections and distinguishes explicit and budget defe
     exposure,
     sourceInfo,
   });
-  const inlineSection = [
-    "### `raw_inline` (`raw-inline`)",
-    "Inline help.",
-    "### Internal heading",
-    "````markdown",
-    "```",
-    "### `explicit`",
-    "## demo",
-    "````",
-    "~~~markdown",
-    "### `budget`",
-    "~~~",
-    "More help.",
-    "",
-    "",
-  ].join("\n");
-  const namespacedSection = "### `namespaced`\nNamespaced help.";
-  const codemode = {
-    ...makeTool("codemode", "model-only"),
-    description: `Run code.\n\nGlobals:\n- \`ALL_TOOLS\`, \`await searchTools(query)\`, \`await describeTool(name)\`, \`await describeNamespace(name)\`: discover tools.\n\nNested tools:\n\n${inlineSection}## demo (some tools not listed)\nShared namespace help.\n\n${namespacedSection}`,
-  };
-  const result = buildContextBreakdown({
-    total: null,
-    window: 10000,
+  const report = renderContextMarkdown({
+    timestamp: "2026-03-18T12:00:00.000Z",
+    model: "provider/model-id",
     systemPrompt: "",
-    options: { cwd: "/tmp" },
     tools: [
-      codemode,
-      makeTool("raw-inline", "codemode"),
-      { ...makeTool("namespaced", "codemode"), namespace: { name: "demo", description: "Demo" } },
-      makeTool("explicit", "deferred"),
-      makeTool("budget", "codemode"),
+      makeTool("codemode", "model-only"),
       makeTool("read", "direct"),
-      makeTool("inactive", "direct"),
+      makeTool("lookup", "deferred"),
+      makeTool("collaboration", "model-only"),
       makeTool("hidden", "hidden"),
-      makeTool("modelOnly", "model-only"),
     ],
-    activeTools: ["read", "codemode"],
-    messageTokens: 0,
+    activeTools: ["codemode", "read", "collaboration"],
+    hiddenTools: ["read"],
   });
-  const parent = result.parts.find((part) => part.label === "System tools")!.details![0]!;
-  const escapedTokens = (text: string) => Math.ceil(JSON.stringify(text).slice(1, -1).length / 4);
-  expect(parent.nestedTools).toEqual([
-    { label: "raw-inline", tokens: escapedTokens(inlineSection) },
-    { label: "namespaced", tokens: escapedTokens(namespacedSection) },
-    { label: "explicit", tokens: 0, note: "deferred" },
-    { label: "budget", tokens: 0, note: "deferred" },
-    { label: "read", tokens: 0, note: "declared separately" },
-    {
-      label: "ALL_TOOLS, searchTools, describeTool, describeNamespace",
-      tokens: expect.any(Number),
-      note: "builtin, shared",
-    },
-    { label: "runtime & wrapper", tokens: expect.any(Number) },
-  ]);
-  expect(parent.nestedTools!.reduce((sum, item) => sum + item.tokens, 0)).toBe(parent.tokens);
+  expect(report.match(/^### .+$/gm)).toEqual(["### codemode", "### collaboration"]);
+  expect(report.match(/^- `.+`$/gm)).toEqual(["- `read`", "- `lookup`"]);
 });
