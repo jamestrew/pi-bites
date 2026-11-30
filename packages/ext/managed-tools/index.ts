@@ -13,6 +13,7 @@ import { createExecCommandTool } from "./exec/command-tool.js";
 import { createWriteStdinTool } from "./exec/write-stdin-tool.js";
 import { createExecSessionManager, type UnifiedExecResult } from "./exec/session-manager.js";
 import { pinExecLaunch } from "./exec/launch-context.js";
+import { withManagedSkills } from "./skill-prompt.js";
 import { createViewImageTool } from "./view-image/tool.js";
 import { createWebRunTool, isWebRunAvailable, renderCitationMarkers } from "./web-run/tool.js";
 
@@ -262,6 +263,11 @@ export default function registerManagedTools(pi: ExtensionAPI, gate?: BashGateCo
   }
   pi.on("model_select", (_event, ctx) => syncModel(ctx.model));
   // Pi suppresses model_select for capability changes to the same provider/model ID.
-  pi.on("before_agent_start", (_event, ctx) => syncModel(ctx.model));
+  pi.on("before_agent_start", (event, ctx) => {
+    syncModel(ctx.model);
+    const { systemPrompt, systemPromptOptions } = event;
+    const prompt = withManagedSkills(systemPrompt, systemPromptOptions);
+    if (prompt !== systemPrompt) return { systemPrompt: prompt };
+  });
   pi.on("session_shutdown", () => retire(true));
 }

@@ -11,6 +11,7 @@ import {
   type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
+import { withManagedSkills } from "./managed-tools/skill-prompt.js";
 import { formatTokens } from "./shared/token-format.js";
 
 export type ContextPromptPreview = (systemPrompt: string, ctx: ExtensionCommandContext) => string;
@@ -298,10 +299,10 @@ export default function registerContext(
         return;
       }
       if (ctx.mode !== "tui" || !ctx.model) return;
-      const currentSystemPrompt = ctx.getSystemPrompt();
+      const options = ctx.getSystemPromptOptions();
+      const currentSystemPrompt = withManagedSkills(ctx.getSystemPrompt(), options);
       const systemPrompt = previewPrompt?.(currentSystemPrompt, ctx) ?? currentSystemPrompt;
       const tools = pi.getAllTools();
-      const options = ctx.getSystemPromptOptions();
       const activeTools = options.selectedTools ?? pi.getActiveTools();
       if (argument === "log") {
         try {

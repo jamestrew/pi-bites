@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, vi } from "vitest";
 import {
   InMemoryCredentialStore,
   createAssistantMessageEventStream,
+  getCurrentSystemMessage,
   getCurrentTools,
+  getSystemMessageText,
   type AssistantMessage,
   type StreamFunction,
 } from "@earendil-works/pi-ai";
@@ -73,6 +75,7 @@ export async function setup(
     persist?: boolean;
     sessionFile?: string;
     entries?: FileEntry[];
+    skills?: Record<string, string>;
     extensionTools?: ToolDefinition[];
     extensionFactories?: ExtensionFactory[];
     gate?: boolean;
@@ -90,6 +93,13 @@ export async function setup(
   let setTools: (names: string[]) => void;
   const saved = options.sessionFile ? SessionManager.open(options.sessionFile) : undefined;
   const cwd = saved?.getCwd() ?? mkdtempSync(join(tmpdir(), "managed-tools-"));
+  const additionalSkillPaths = Object.entries(options.skills ?? {}).map(([name, content]) => {
+    const dir = join(cwd, ".pi", "skills", name);
+    const file = join(dir, "SKILL.md");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, content);
+    return file;
+  });
   const runtime = await ModelRuntime.create({
     allowModelNetwork: false,
     credentials: new InMemoryCredentialStore(),
@@ -129,6 +139,7 @@ export async function setup(
     agentDir: cwd,
     noExtensions: true,
     noSkills: true,
+    additionalSkillPaths,
     noContextFiles: true,
     settingsManager,
     extensionFactories: [
@@ -203,11 +214,14 @@ export async function setup(
   session.subscribe((event) => events.push(event));
   let seq = 0;
   const declarations: string[][] = [];
+  const systemPrompts: string[] = [];
   async function call(name: string, args: import("@earendil-works/pi-ai").JsonObject) {
     const id = `script-${++seq}`;
     let turns = 0;
     session.agent.streamFunction = (model, context) => {
       declarations.push(getCurrentTools(context.messages).map((tool) => tool.name));
+      const system = getCurrentSystemMessage(context.messages);
+      systemPrompts.push(system ? getSystemMessageText(system) : "");
       return turns++ === 0
         ? response(model, [{ type: "toolCall", id, name, arguments: args }], "toolUse")
         : response(model, [{ type: "text", text: "done" }], "stop");
@@ -225,6 +239,7 @@ export async function setup(
     call,
     events,
     declarations,
+    systemPrompts,
     cwd,
     runtime,
     config,
