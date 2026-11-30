@@ -321,14 +321,14 @@ test("direct exec review pins relative execution context before delayed approval
     workdir: "child",
     shell: "/bin/sh",
     login: false,
-    tty: true,
+    stdin: true,
   };
   const pending = harness.toolCall({ toolName: "exec_command", input }, ctx);
   stale = true;
   await vi.waitFor(() => expect(review).toHaveBeenCalledOnce());
   expect(review.mock.calls[0]?.[0]).toMatchObject({
     command: "rm './exact target'\n",
-    execution: { cwd: "/repo/child", shell: "/bin/sh", login: false, tty: true },
+    execution: { cwd: "/repo/child", shell: "/bin/sh", login: false, stdin: true },
   });
   harness.ctx.cwd = "/other";
   decision.resolve(parseAutoModeDecision('{"outcome":"allow"}'));

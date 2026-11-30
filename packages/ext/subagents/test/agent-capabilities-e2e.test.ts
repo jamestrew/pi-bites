@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-/** Ref #306: a parent's Code Mode projection is not its delegation permission set. */
+
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,22 +12,17 @@ import {
 import { registerFauxProvider } from "@earendil-works/pi-ai/compat";
 import { createEventBus, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createAdapterToolState,
-  getDelegationTools,
-  NESTED_TOOLS,
-  reconcileTools,
-} from "../../codex-adapter/activation.js";
 import { openAgentSession } from "../agent-runner.js";
 import { onSubagentApprovalRequest } from "../../bash-gate/events.js";
 import { EXTENSION_NAMES } from "../../config.js";
 import { shutdownAgentSession } from "../agent-session-shutdown.js";
-import { setup as setupParent, textOf } from "../../codex-adapter/test/native-session.js";
+import { setup as setupParent, textOf } from "../../managed-tools/test/native-session.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 const CORE = ["read", "bash", "edit", "write"];
-const INITIAL = [...CORE, ...NESTED_TOOLS, "codemode"];
+const MANAGED = ["exec_command", "write_stdin", "view_image"];
+const INITIAL = [...CORE, ...MANAGED, "codemode"];
 
 describe("delegated Code Mode capabilities (real embedded child)", () => {
   let cwd: string;
@@ -110,10 +105,7 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     writeFileSync(
       join(cwd, ".pi", "pi-bites.json"),
       JSON.stringify({
-        disable: [
-          ...EXTENSION_NAMES.filter((name) => !["codexAdapter", "bashGate"].includes(name)),
-          ...disable,
-        ],
+        disable: [...EXTENSION_NAMES.filter((name) => name !== "bashGate"), ...disable],
         bashGate: { rules },
       }),
     );
@@ -146,62 +138,6 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
   }
   const run = (code: string) => call("codemode", { code });
 
-  it.each([
-    { modelId: "gpt-6", omitted: [] },
-    { modelId: "faux-1", omitted: [] },
-    { modelId: "gpt-6", omitted: ["edit", "write"] },
-    { modelId: "faux-1", omitted: ["edit", "write"] },
-    { modelId: "gpt-6", omitted: ["apply_patch"] },
-    { modelId: "faux-1", omitted: ["apply_patch"] },
-  ])("initializes $modelId with parent restrictions $omitted", async ({ modelId, omitted }) => {
-    const initial = INITIAL.filter((name) => !omitted.includes(name));
-    const state = createAdapterToolState();
-    const projected = reconcileTools(initial, true, state);
-    expect(projected).toContain("codemode");
-    expect(projected).not.toContain("read");
-    expect(projected).not.toContain("bash");
-
-    const allowedTools = getDelegationTools(projected, state);
-    const onToolActivity = vi.fn();
-    await open(modelId, allowedTools, { onToolActivity });
-
-    expect(onToolActivity).not.toHaveBeenCalled();
-    expect(child!.model?.id).toBe(modelId);
-    expect(child!.messages).toEqual([]); // Initialization only: no prompt or provider request.
-    const active = child!.getActiveToolNames();
-    expect(active).not.toContain("MessageAgent");
-    expect(active).not.toContain("spawn_agent");
-    expect(active).not.toContain("wait_agent");
-    for (const name of omitted) {
-      expect(allowedTools).not.toContain(name);
-      expect(active).not.toContain(name);
-    }
-
-    if (modelId === "gpt-6") {
-      expect(active).toEqual(expect.arrayContaining(["codemode"]));
-      expect(active).not.toContain("bash");
-      const description = child!.agent.state.tools.find((t) => t.name === "codemode")!.description;
-      // Pi prepares model-facing declarations from the callable registry.
-      // web_run also requires provider credentials, intentionally absent here.
-      for (const name of ["exec_command", "write_stdin", "view_image"])
-        expect(description).toContain(name);
-      if (omitted.length === 0) expect(description).toContain("apply_patch");
-      else expect(description).not.toContain("apply_patch");
-      if (omitted.includes("apply_patch"))
-        expect(active).toEqual(expect.arrayContaining(["edit", "write"]));
-    } else {
-      expect(active).toEqual(
-        expect.arrayContaining(CORE.filter((name) => !omitted.includes(name))),
-      );
-      expect(active).not.toContain("exec");
-      expect(active).not.toContain("wait");
-      expect(active).toContain("codemode");
-      const result = await run("text(await tools.bash({command:'printf native-child'}));");
-      expect(result.isError, result.text).toBe(false);
-      expect(result.text).toContain("native-child");
-      for (const name of NESTED_TOOLS) expect(active).not.toContain(name);
-    }
-  });
   it("loads embedded SDK native factories without duplicate tool errors", async () => {
     configure();
     await open();
@@ -210,61 +146,35 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     expect(child!.resourceLoader.getExtensions().errors).toEqual([]);
   });
 
-  it.each([
-    { model: "faux-1", disable: [] },
-    { model: "gpt-6.1-sol", disable: ["codexAdapter"] },
-  ])(
-    "respects native only mode in $model children with disabled adapters $disable",
-    async ({ model, disable }) => {
-      configure(disable);
-      writeFileSync(
-        join(cwd, ".pi", "settings.json"),
-        JSON.stringify({ codemode: { mode: "only" } }),
-      );
-      const session = await open(model);
-      const result = await run("text(await tools.bash({command:'printf native-child'}));");
-      expect(result.isError, result.text).toBe(false);
-      expect(result.text).toContain("native-child");
-      expect(declarations).toContain("codemode");
-      expect(declarations.filter((name) => CORE.includes(name))).toEqual([]);
-      expect(session.getCallableToolNames()).not.toContain("exec_command");
-    },
-  );
-
-  const OWNED = ["exec_command", "write_stdin", "apply_patch", "view_image"];
   const CHILD_CELLS = ["gpt-6.1-sol", "faux-1"].flatMap((model) =>
-    [false, true].flatMap((adapterOff) =>
-      (["fresh", "forked", "reopened"] as const).flatMap((history) =>
-        (["on", "only"] as const).map((mode) => ({ model, adapterOff, history, mode })),
-      ),
+    (["fresh", "forked", "reopened"] as const).flatMap((history) =>
+      (["on", "only"] as const).map((mode) => ({ model, history, mode })),
     ),
   );
   it.each(CHILD_CELLS)(
-    "$model child (adapter off: $adapterOff, $history, codemode $mode) nests the right tools across reload",
-    async ({ model, adapterOff, history, mode }) => {
-      configure(adapterOff ? ["codexAdapter"] : []);
+    "$model child ($history, codemode $mode) uses native declarations across reload",
+    async ({ model, history, mode }) => {
+      configure();
       writeFileSync(join(cwd, ".pi", "settings.json"), JSON.stringify({ codemode: { mode } }));
       const entries = [selectionCheckpoint()];
-      await open(model, [...INITIAL], {
+      // Select deliberately: old checkpoints do not decide which tools are active.
+      const allowed = ["edit", "write", "exec_command", "write_stdin", "view_image", "codemode"];
+      await open(model, allowed, {
         ...(history === "forked" ? { parentEntries: entries } : {}),
         ...(history === "reopened"
           ? { conversation: { sessionId: "reopened", cwd, entries } }
           : {}),
       });
-      const owned = model.startsWith("gpt-") && !adapterOff;
-      const nested = owned ? OWNED : CORE;
-      const direct = owned || mode === "only" ? ["codemode"] : [...CORE, "codemode"];
       for (const phase of ["initial", "reloaded"]) {
         if (phase === "reloaded") await child!.reload();
-        const result = await run("text(ALL_TOOLS.map(t=>t.name).join(','));");
+        const result = await run("text(ALL_TOOLS.map(t=>t.name).sort().join(','));");
         expect(result.isError, result.text).toBe(false);
-        expect(result.text.trim().split("\n").at(-1)!.split(",").sort(), phase).toEqual(
-          [...nested].sort(),
+        expect(result.text.trim().split("\n").at(-1)!.split(","), phase).toEqual(
+          allowed.filter((n) => n !== "codemode").sort(),
         );
-        // Direct owned tools bypass Code Mode; Copilot rejects their image outputs.
-        expect([...declarations].sort(), phase).toEqual([...direct].sort());
-        const { errors, warnings } = child!.resourceLoader.getExtensions();
-        expect({ errors, warnings }, phase).toEqual({ errors: [], warnings: [] });
+        expect(declarations.sort(), phase).toEqual(
+          mode === "only" ? ["codemode"] : [...allowed].sort(),
+        );
       }
     },
   );
@@ -458,32 +368,21 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     },
   );
 
-  it("registered but inactive owned capabilities remain hidden across availability and adapter changes", async () => {
+  it("hides image on text-only models without reselecting unrelated tools", async () => {
     configure();
     await open(undefined, [...INITIAL, "tool_search"]);
-    await child!.setModel({ ...faux.getModel("gpt-6.1-sol")!, input: ["text"] });
+    const imageModel = { ...child!.model!, input: ["text", "image"] as ("text" | "image")[] };
+    child!.setActiveToolsByName(INITIAL.filter((name) => name !== "exec_command"));
+    await child!.setModel({ ...imageModel, input: ["text"] });
     const hidden = await run(
-      `text(ALL_TOOLS.map(t=>t.name)); text(await searchTools('web_run view_image'));`,
+      `text(ALL_TOOLS.map(t=>t.name)); text(await searchTools('view_image'));`,
     );
     expect(hidden.isError, hidden.text).toBe(false);
-    for (const name of ["web_run", "view_image"]) {
-      expect(hidden.text).not.toContain(name);
-      expect(child!.getToolDefinition(name)).toBeDefined();
-      expect(child!.getCallableToolNames()).not.toContain(name);
-    }
-    const search = await call("tool_search", { query: "web_run view_image", limit: 10 });
-    expect(search.isError, search.text).toBe(false);
-    expect(child!.getActiveToolNames()).not.toContain("view_image");
-    configure(["codexAdapter"]);
-    await child!.reload();
-    expect(child!.getActiveToolNames()).toEqual(expect.arrayContaining(CORE));
-    expect(child!.getActiveToolNames()).toContain("codemode");
-    for (const name of NESTED_TOOLS) expect(child!.getCallableToolNames()).not.toContain(name);
-    expect(
-      (await call("tool_search", { query: "exec_command apply_patch", limit: 10 })).text,
-    ).not.toContain('"name":"exec_command"');
-    await child!.setModel(faux.getModel("gpt-6.1-sol")!);
-    expect(child!.getActiveToolNames()).toContain("codemode");
+    expect(hidden.text).not.toContain("view_image");
+    expect(hidden.text).not.toContain("exec_command");
+    await child!.setModel(imageModel);
+    const shown = await run(`text(ALL_TOOLS.map(t=>t.name));`);
+    expect(shown.text).toContain("view_image");
     expect(child!.getCallableToolNames()).not.toContain("exec_command");
   });
 
@@ -539,7 +438,7 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     },
   );
 
-  it("reload retires child shells/store and recovered history never revives them", async () => {
+  it("reload and history recovery cannot control old shell IDs saved in native store", async () => {
     configure();
     const pi = {
       exec: async () => ({ code: 1, stdout: "", stderr: "" }),
@@ -566,25 +465,46 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
         }
       })
       .toBe(false);
-    expect((await run(`text(load('old'));`)).text).not.toContain("session_id");
+    const oldPoll = await run(
+      `text(await tools.write_stdin({session_id:load('old').session_id}));`,
+    );
+    expect(oldPoll.isError, oldPoll.text).toBe(true);
+    expect(oldPoll.text).toMatch(/Unknown process id/);
     const entries = child!.sessionManager.getEntries();
     const sessionId = child!.sessionManager.getSessionId();
     await shutdownAgentSession(child!);
     child = undefined;
     await open(undefined, INITIAL, { conversation: { sessionId, cwd, entries } });
-    expect((await run(`text(load('old'));`)).text).not.toContain("session_id");
+    const recoveredPoll = await run(
+      `text(await tools.write_stdin({session_id:load('old').session_id}));`,
+    );
+    expect(recoveredPoll.isError, recoveredPoll.text).toBe(true);
+
     unsubscribe();
   });
 
-  it("adapter-disabled SDK children retain ordinary tools and native codemode", async () => {
-    configure(["codexAdapter"]);
+  it("honors SDK native defaults when no explicit ceiling is supplied", async () => {
+    configure();
+    writeFileSync(
+      join(cwd, ".pi", "settings.json"),
+      JSON.stringify({ defaultTools: ["read", "codemode"], codemode: { mode: "only" } }),
+    );
     const session = await open();
-    expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(CORE));
-    expect(session.getActiveToolNames()).toContain("codemode");
+    expect(session.getActiveToolNames().sort()).toEqual(["codemode", "read"]);
     expect(session.getCallableToolNames()).not.toContain("exec_command");
-    const native = await run("text(await tools.bash({command:'printf native-child'}));");
-    expect(native.isError, native.text).toBe(false);
-    expect(native.text).toContain("native-child");
+    const nested = await run("text(ALL_TOOLS.map(t=>t.name));");
+    expect(nested.isError, nested.text).toBe(false);
+    expect(nested.text).toMatch(/\["read"\]$/);
+  });
+  it("does not activate Code Mode against an explicit parent ceiling", async () => {
+    configure();
+    for (const selected of [["read"], []]) {
+      const session = await open(undefined, selected);
+      expect(session.getActiveToolNames()).toEqual(selected);
+      expect(session.getCallableToolNames()).not.toContain("exec_command");
+      await shutdownAgentSession(session);
+      child = undefined;
+    }
   });
 });
 

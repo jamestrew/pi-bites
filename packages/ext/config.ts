@@ -35,7 +35,7 @@
  * built-in destructive-command protections.
  *
  * Use `disable` to turn off individual extensions by name. Valid names:
- *   "bashGate" | "autoMode" | "footer" | "statusline" | "tokenCount" | "usageDashboard" | "context" | "tools" | "fzf" | "notifications" | "autoCompaction" | "spotme" | "skillPromptReferences" | "promptNormalization" | "atMentionContext" | "sessionTracker" | "ponytail" | "subagents" | "view" | "codexAdapter"
+ *   "bashGate" | "autoMode" | "footer" | "statusline" | "tokenCount" | "usageDashboard" | "context" | "tools" | "fzf" | "notifications" | "autoCompaction" | "spotme" | "skillPromptReferences" | "promptNormalization" | "atMentionContext" | "sessionTracker" | "ponytail" | "subagents" | "view"
  *
  * Global and project-local `disable` arrays are **unioned** — disabling something globally
  * suppresses it in every project.
@@ -76,7 +76,6 @@ export const EXTENSION_NAMES = [
   "ponytail",
   "subagents",
   "view",
-  "codexAdapter",
 ] as const;
 
 export type ExtensionName = (typeof EXTENSION_NAMES)[number];
@@ -181,22 +180,6 @@ const AutoModeSchema = Type.Object({
 });
 export type AutoModeConfig = Static<typeof AutoModeSchema>;
 
-const CodexAdapterSchema = Type.Object({
-  webSearchProviders: Type.Optional(
-    Type.Array(Type.String({ pattern: "\\S" }), {
-      description: "Responses provider IDs explicitly trusted to implement Codex /alpha/search.",
-    }),
-  ),
-  allowOpenAICodexFallback: Type.Optional(
-    Type.Boolean({
-      default: false,
-      description:
-        "Permit web_run to use stock openai-codex auth when the active provider cannot search.",
-    }),
-  ),
-});
-export type CodexAdapterConfig = Static<typeof CodexAdapterSchema>;
-
 const SubagentsSchema = Type.Object({
   defaultModel: Type.Optional(
     Type.String({
@@ -249,7 +232,6 @@ export const BitesConfigSchema = Type.Object(
     notifications: Type.Optional(NotificationsSchema),
     autoCompaction: Type.Optional(AutoCompactionSchema),
     autoMode: Type.Optional(AutoModeSchema),
-    codexAdapter: Type.Optional(CodexAdapterSchema),
     subagents: Type.Optional(SubagentsSchema),
     disable: Type.Optional(
       Type.Array(Type.Enum(EXTENSION_NAMES), {
@@ -274,14 +256,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function parseBitesConfig(value: unknown): BitesConfig | undefined {
-  // Drop the retired explore toggle; preserve renamed disables without duplicate names.
+  // Ignore retired toggles without discarding unrelated settings.
   if (isRecord(value) && Array.isArray(value.disable)) {
     value = {
       ...value,
       disable: [
         ...new Set(
           value.disable
-            .filter((name: unknown) => name !== "explore")
+            .filter((name: unknown) => name !== "explore" && name !== "codexAdapter")
             .map((name: unknown) =>
               name === "inlineReferences" || name === "slashSkillAutocomplete"
                 ? "skillPromptReferences"
@@ -338,7 +320,6 @@ export function loadConfig(cwd: string): BitesConfig {
     notifications: { ...global.notifications, ...project.notifications },
     autoCompaction: { ...global.autoCompaction, ...project.autoCompaction },
     autoMode: { ...global.autoMode, ...project.autoMode },
-    codexAdapter: { ...global.codexAdapter, ...project.codexAdapter },
     subagents: { ...global.subagents, ...project.subagents },
     ...(disableUnion.length > 0 ? { disable: disableUnion } : {}),
   };

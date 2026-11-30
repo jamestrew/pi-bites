@@ -2,7 +2,7 @@ import { recordGateTelemetry, type GateTelemetry } from "./telemetry.js";
 import { requestCommandApproval } from "./approval.js";
 import { waitForOperation } from "../shared/abortable-wait.js";
 import type { ShellAuthorizationDecision } from "./authorization.js";
-import { pinExecLaunch } from "../codex-adapter/exec/launch-context.js";
+import { pinExecLaunch } from "../managed-tools/exec/launch-context.js";
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { BashGateMode, BashGateRule, BitesConfig } from "../config.js";
@@ -29,7 +29,7 @@ export interface CommandExecutionContext {
   cwd: string;
   shell?: string;
   login?: boolean;
-  tty?: boolean;
+  stdin?: boolean;
   requestedTimeoutSeconds?: number;
 }
 

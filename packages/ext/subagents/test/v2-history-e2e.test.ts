@@ -110,14 +110,6 @@ it.each([
         },
       ],
     });
-    // A real adapter parent persists its selection; forked children inherit it.
-    if (codeMode)
-      h.ctx.sessionManager.appendCustomEntry("pi-bites:codex-tool-selection", {
-        version: 1,
-        tools: ["read", "bash", "codemode", "exec_command", "write_stdin"],
-        disabledVisible: [],
-        projection: { kind: "active", displaced: [], visible: ["codemode"] },
-      });
     const parentBefore = structuredClone(h.ctx.sessionManager.getEntries());
     const parentId = h.ctx.sessionManager.getSessionId();
     await h.emit("session_start");
@@ -148,7 +140,7 @@ it.each([
       .sort();
     expect(tools).toEqual(
       codeMode
-        ? ["codemode", "list_agents", "spawn_agent"]
+        ? ["bash", "codemode", "exec_command", "list_agents", "read", "spawn_agent", "write_stdin"]
         : ["list_agents", "read", "spawn_agent"],
     );
     expect(JSON.stringify(request.messages)).not.toContain("multi_agent_v1__");

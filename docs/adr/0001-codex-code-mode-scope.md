@@ -1,6 +1,10 @@
 # Replace the structured Codex adapter with scoped Code Mode
 
-Status: Accepted historically; runtime-specific decisions superseded by #371 below (originally 2026-09-09), epic [#294](https://github.com/jamestrew/pi-bites/issues/294). Contract finalized by [#295](https://github.com/jamestrew/pi-bites/issues/295); implemented through #296–#302. See [cutover validation](../code-mode-contract/cutover.md) for evidence and live-route limitations.
+Status: Superseded by [#420](https://github.com/jamestrew/pi-bites/issues/420).
+
+Model-family activation and core projection are retired. Use the same native Pi tool selection on all models, with `edit` and `write` for file changes. `web_run` and `view_image` are the only retained tools with model-specific availability.
+
+The sections below describe the historical decisions. For current setup, see the [README](../../README.md#code-mode-sessions).
 
 Source definitions and supported deviations: [Code Mode contract baseline](../code-mode-contract/README.md).
 

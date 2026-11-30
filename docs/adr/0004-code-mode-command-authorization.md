@@ -1,6 +1,10 @@
 # Authorize nested commands individually
 
-Status: Accepted historically; runtime-specific decisions superseded by #371 below (originally 2026-09-09), epic [#294](https://github.com/jamestrew/pi-bites/issues/294). Contract finalized by [#295](https://github.com/jamestrew/pi-bites/issues/295); implemented through #296–#302. See [cutover validation](../code-mode-contract/cutover.md) for evidence and live-route limitations.
+Status: Accepted; per-launch authorization retained by [#420](https://github.com/jamestrew/pi-bites/issues/420).
+
+The launch invariants still apply. Direct and native Code Mode calls to `exec_command` share a TypeScript execution seam that pins launch context before review. Only an authorized, uncancelled launch spawns a process. Pi 1.4 does not distinguish a script deadline from another failed result, so both retire processes launched by that script. A successful script can leave its shells running.
+
+The sections below describe the historical decisions. For current setup, see the [README](../../README.md#code-mode-sessions).
 
 Source definitions and supported deviations: [Code Mode contract baseline](../code-mode-contract/README.md).
 

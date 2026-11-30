@@ -1,18 +1,18 @@
 /** Offline resume/tree probe: bun scripts/tool-selection-cli-smoke.ts [PI_EXECUTABLE]. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import registerAdapter from "../packages/ext/codex-adapter/index.js";
+import registerManagedTools from "../packages/ext/managed-tools/index.js";
 import { registerOfflineProvider } from "./native-codemode-cli-smoke.js";
 
 export default function (pi: ExtensionAPI): void {
   registerOfflineProvider(pi, "gpt-6.1-sol");
-  registerAdapter(pi, { current: {} });
+  registerManagedTools(pi);
   pi.registerCommand("selection-probe", {
     description: "Offline selection validation",
     async handler(args, ctx) {
@@ -36,6 +36,11 @@ export default function (pi: ExtensionAPI): void {
 
 if (import.meta.main) {
   const directory = mkdtempSync(join(tmpdir(), "pi-selection-cli-"));
+  mkdirSync(join(directory, "agent"));
+  writeFileSync(
+    join(directory, "agent", "settings.json"),
+    JSON.stringify({ defaultTools: ["+codemode"], codemode: { mode: "only" } }),
+  );
   const executable = process.argv[2]?.includes("/")
     ? resolve(process.argv[2])
     : (process.argv[2] ?? "pi");
@@ -51,6 +56,8 @@ if (import.meta.main) {
         "-np",
         "--no-themes",
         "-ne",
+        "-e",
+        "builtin:codemode",
         "-e",
         fileURLToPath(import.meta.url),
         "--provider",

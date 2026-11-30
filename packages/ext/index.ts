@@ -17,12 +17,8 @@ import registerSessionTracker from "./session-tracker/index.js";
 import { createSubagents } from "./subagents/index.js";
 import { getActiveSubagent, getChildCollaboration } from "./subagents/subagent-context.js";
 import registerView from "./view/index.js";
-import registerCodexAdapter, { type CodexAdapterController } from "./codex-adapter/index.js";
-import {
-  parseArgs,
-  type ExtensionAPI,
-  type MarkdownTransformer,
-} from "@earendil-works/pi-coding-agent";
+import registerManagedTools from "./managed-tools/index.js";
+import { type ExtensionAPI, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type BitesConfig } from "./config.js";
 import { registerBitesCommands } from "./config-ui.js";
 
@@ -45,7 +41,6 @@ export default async function (pi: ExtensionAPI) {
   };
   const configRef: { current: BitesConfig } = { current: {} };
   const isSubagent = getActiveSubagent() != null;
-  const cliArgs = isSubagent ? undefined : parseArgs(process.argv.slice(2));
   const isNonInteractive = process.argv.some((arg) => arg === "--print" || arg === "-p");
 
   // Load config eagerly at startup to resolve the disable list.
@@ -65,8 +60,7 @@ export default async function (pi: ExtensionAPI) {
   const bashGate = disabled.has("bashGate") ? undefined : registerBashGate(pi, configRef, autoMode);
   if (!disabled.has("tools")) registerCustomTools(pi);
   if (!disabled.has("autoCompaction")) registerAutoCompaction(pi, configRef);
-  let codexAdapter: CodexAdapterController | undefined;
-  const getAllowedTools = () => codexAdapter?.getAllowedTools() ?? pi.getActiveTools();
+  const getAllowedTools = () => pi.getActiveTools();
   const subagents = disabled.has("subagents")
     ? undefined
     : isSubagent
@@ -79,20 +73,7 @@ export default async function (pi: ExtensionAPI) {
           () => configRef.current.subagents ?? {},
         );
   subagents?.registerTools();
-  codexAdapter = disabled.has("codexAdapter")
-    ? undefined
-    : registerCodexAdapter(
-        pi,
-        configRef,
-        bashGate,
-        cliArgs
-          ? {
-              tools: cliArgs.tools,
-              noTools: cliArgs.noTools ? "all" : cliArgs.noBuiltinTools ? "builtin" : undefined,
-            }
-          : undefined,
-      );
-  const previewCodexPrompt = codexAdapter?.previewPrompt;
+  registerManagedTools(pi, bashGate);
 
   if (isSubagent) return;
 
@@ -114,12 +95,8 @@ export default async function (pi: ExtensionAPI) {
     registerNotifications(pi, configRef, autoMode);
   if (!isNonInteractive && !disabled.has("spotme")) registerSpotme(pi);
   const previewPonytailPrompt = disabled.has("ponytail") ? undefined : registerPonytail(pi);
-  const previewSystemPrompt: ContextPromptPreview = (prompt, ctx) => {
-    const withCodex =
-      previewCodexPrompt?.(prompt, ctx.model, ctx.getSystemPromptOptions()) ?? prompt;
-    return previewPonytailPrompt?.(withCodex) ?? withCodex;
-  };
-  if (!isNonInteractive && !disabled.has("context"))
-    registerContext(pi, previewSystemPrompt, codexAdapter?.previewTools);
+  const previewSystemPrompt: ContextPromptPreview = (prompt) =>
+    previewPonytailPrompt?.(prompt) ?? prompt;
+  if (!isNonInteractive && !disabled.has("context")) registerContext(pi, previewSystemPrompt);
   registerBitesCommands(pi);
 }

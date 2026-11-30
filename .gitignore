@@ -1,7 +1,2 @@
 /scratch/
 node_modules/
-/packages/ext/codex-adapter/vendor/apply-patch/target/
-/packages/ext/codex-adapter/vendor/exec/target/
-
-/packages/ext/codex-adapter/vendor/web-run/target/
-/packages/ext/codex-adapter/vendor/view-image/target/

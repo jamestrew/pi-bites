@@ -65,8 +65,6 @@ path in every mode. Auto escalates reviewer denials to the user; Strict and Auto
 without UI deny them with the reviewer’s rationale. Session allowances apply only
 to Auto. `disable: ["autoMode"]` disables the reviewer, not the gate: gated
 commands fail closed without a human-only fallback (YOLO still bypasses review).
-To use normal Pi tools instead of Codex-shaped tools, add
-`"codexAdapter"` to `disable`.
 
 See the [configuration schema](pi-bites.schema.json) for all options and extension
 names. Use `/bites` to edit models, settings, and extension toggles interactively.
@@ -81,21 +79,49 @@ scopes, enable it in both.
 
 ### Code Mode sessions
 
-Code Mode works on every model. GPT models in the adapter's supported families use
-Codex-shaped tools; other models use Pi's native tools nested inside Code Mode.
-Selected direct tools are nested, while model-only tools such as subagents stay
-direct. Tool selections and explicit Code Mode disables still apply.
+Pi owns Code Mode and tool selection. For a shell-enabled setup, put this in Pi's
+`~/.pi/agent/settings.json` or `.pi/settings.json` (not `pi-bites.json`):
 
-Underlying tool selections are saved per branch, so resume, `/reload`, and `/tree`
-preserve Code Mode capabilities without re-enabling explicitly disabled tools.
-Sessions saved before selection checkpoints existed need explicit re-selection.
-For a session intended to have full core access, repair it once with:
-
-```bash
-pi --resume --tools +read,+bash,+edit,+write
+```json
+{
+  "defaultTools": [
+    "-read",
+    "-bash",
+    "+codemode",
+    "+exec_command",
+    "+write_stdin",
+    "+web_run",
+    "+view_image"
+  ],
+  "codemode": { "mode": "only" }
+}
 ```
 
-Keep read-only sessions restricted; this command grants shell and patch access.
+Any model can use this setup. File changes use `edit` and `write`; the subagent
+collaboration tools stay direct. For shell-free sessions, select `read` and
+leave out `bash`, `exec_command`, and `write_stdin`. Deselect `codemode` if you
+want direct tools only.
+
+- On Unix, `exec_command` returns output and an exit code or yields a `session_id`.
+  Pass it to `write_stdin` to poll or add `stop: true` to stop the process group.
+  Input is closed unless launched with `stdin: true`. This is a pipe, not a
+  terminal: Ctrl-C sent as input does not interrupt the process. Each launch
+  uses the existing bash gate. Successful scripts can leave a process running;
+  failed or cancelled scripts stop only the processes they launched. Model
+  switches keep processes alive, but leaving the branch, replacing the session,
+  or reloading stops them. IDs in Code Mode's store do not reopen processes.
+- `web_run` is only available on the stock `openai-codex` Responses route with
+  Codex OAuth. It does not fall back to that account from other providers.
+- `view_image` is only available on image-capable models. It validates local
+  PNG, JPEG, and WebP files and emits the original bytes. In Code Mode, use
+  `image(await tools.view_image({path: "fixture.png"}))` to send the result to the
+  model. A live work-Copilot vision comparison is still unverified.
+
+The Codex adapter, `apply_patch`, and the `codexAdapter` config section and
+routing options are retired. Pi does not migrate adapter selection checkpoints.
+If resuming an old session leaves a tool missing, reselect only the intended
+tools with Pi's tool selector or `--tools`; do not add shell tools to a shell-free
+session.
 
 ### Subagents
 

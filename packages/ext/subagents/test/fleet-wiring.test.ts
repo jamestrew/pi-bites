@@ -718,7 +718,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
             workdir: "relative",
             shell: "/bin/sh",
             login: false,
-            tty: true,
+            stdin: true,
           },
         },
         childCtx,
@@ -747,7 +747,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
 
     expect(review.mock.calls[0]?.[0]).toMatchObject({
       command: "rm old-build.txt",
-      execution: { cwd: "/child/relative", shell: "/bin/sh", login: false, tty: true },
+      execution: { cwd: "/child/relative", shell: "/bin/sh", login: false, stdin: true },
     });
     const request = review.mock.calls[1]?.[0];
     expect(request.execution).toEqual({ cwd: "/child" });

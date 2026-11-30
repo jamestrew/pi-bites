@@ -13,6 +13,7 @@ import {
 import {
   CONFIG_DIR_NAME,
   createAgentSession,
+  createCodemodeExtension,
   DefaultResourceLoader,
   defineTool,
   getAgentDir,
@@ -28,7 +29,7 @@ import { Type } from "typebox";
 import { afterEach, expect, it, vi } from "vitest";
 import registerSubagents, { createSubagents } from "../index.js";
 import type { AgentRecord } from "../types.js";
-import registerAdapter from "../../codex-adapter/index.js";
+import registerManagedTools from "../../managed-tools/index.js";
 import registerPonytail from "../../ponytail/index.js";
 import registerInlineReferences from "../../inline-references/index.js";
 import { resumeAgent } from "../agent-runner.js";
@@ -582,11 +583,12 @@ it.each(["idle custom", "automatic compaction"] as const)(
     const { session, errors, cwd } = await makeSession(
       [probe],
       [
+        createCodemodeExtension(),
         (pi) => {
           // Exercise the same additive task identity hook used by SDK children.
           const controller = createSubagents(pi);
           controller.forChild(pi, child, () => pi.getActiveTools()).registerTools();
-          registerAdapter(pi, { current: {} });
+          registerManagedTools(pi);
           registerPonytail(pi);
           registerInlineReferences(pi);
           registerAutoCompaction(pi, { current: { autoCompaction: { thresholdTokens: 1000 } } });
@@ -712,7 +714,6 @@ it.each(["idle custom", "automatic compaction"] as const)(
         ]) {
           expect(system.split(section)).toHaveLength(2);
         }
-        expect(system).toContain("tools.exec_command");
         expect(getCurrentTools(messages).map((tool) => tool.name)).toContain("codemode");
         const text = requestText(messages);
         expect(text.match(/PENDING_CONTEXT_404/g)).toHaveLength(1);

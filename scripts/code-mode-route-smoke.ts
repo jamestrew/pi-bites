@@ -10,9 +10,11 @@ import {
   SettingsManager,
   SessionManager,
   createAgentSession,
+  createCodemodeExtension,
+  createToolSearchExtension,
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import registerAdapter from "../packages/ext/codex-adapter/index.js";
+import registerManagedTools from "../packages/ext/managed-tools/index.js";
 import registerGate from "../packages/ext/bash-gate/index.js";
 
 const [route, output, scenario] = process.argv.slice(2);
@@ -49,6 +51,8 @@ try {
   } else {
     record.api = model.api;
     const settingsManager = SettingsManager.inMemory({
+      defaultTools: ["edit", "write", "codemode", "exec_command", "write_stdin", "view_image"],
+      codemode: { mode: "only" },
       compaction: { enabled: false },
       retry: { enabled: false },
     });
@@ -68,11 +72,13 @@ try {
       noThemes: true,
       noContextFiles: true,
       extensionFactories: [
+        createCodemodeExtension(),
+        createToolSearchExtension(),
         (pi) => {
           const config = {
             current: { bashGate: { rules: [{ cmd: "printf", reason: "route smoke approval" }] } },
           };
-          registerAdapter(pi, config, registerGate(pi, config));
+          registerManagedTools(pi, registerGate(pi, config));
           pi.events.on("bites:bash_gate", (event: unknown) => {
             pendingCommand = (event as { command?: string }).command;
           });

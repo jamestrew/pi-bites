@@ -273,12 +273,7 @@ export async function openAgentSession(
               { type, registerCollaboration: options.registerCollaboration },
               async () => (await import("../index.js")).default(pi),
             ),
-          {
-            name: "codemode",
-            factory: createCodemodeExtension(),
-            // Keep the fallback behind the adapter's lifecycle registration.
-            replaceable: true,
-          },
+          createCodemodeExtension(),
         ],
     eventBus: createSubagentEventBus(options.pi.events),
     noSkills: options.isolated === true,
@@ -339,10 +334,12 @@ export async function openAgentSession(
     model,
     scopedModels: parent.scopedModels,
     // SDK tools is a persistent registry ceiling, not only the initial active list.
-    // Keep underlying cores and permitted owned tools, even when projection hides them.
-    tools: options.allowedTools
-      ? allowedTools.filter((name) => options.allowedTools?.includes(name))
-      : allowedTools,
+    // Discovery and model switches cannot expand the parent's explicit permission ceiling.
+    ...(options.allowedTools
+      ? { tools: allowedTools.filter((name) => options.allowedTools?.includes(name)) }
+      : noExtensions
+        ? { tools: toolNames }
+        : {}),
     resourceLoader: loader,
   };
   if (thinkingLevel) {

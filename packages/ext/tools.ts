@@ -128,6 +128,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     ...originalReadDef,
+    defaultActive: false,
     description: `${originalReadDef.description} ${readDescriptionSuffix}`,
 
     renderResult(result: AgentToolResult<ReadToolDetails | undefined>, options, theme, context) {
@@ -139,6 +140,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     ...editToolBase,
+    defaultActive: false,
     description: editDescription,
     promptSnippet: editPromptSnippet,
     promptGuidelines: editPromptGuidelines,
@@ -258,6 +260,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     ...originalBashDef,
+    defaultActive: false,
 
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       // Record now — this runs after bash-gate resolves, so the elapsed timer

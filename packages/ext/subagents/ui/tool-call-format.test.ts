@@ -17,9 +17,16 @@ test("formats exec_command semantically without configuration JSON", () => {
       max_output_tokens: 20_000,
     }),
   ).toBe("Exec(printf one then two · TTY)");
+  expect(formatToolCall("exec_command", { cmd: "read line", stdin: true })).toBe(
+    "Exec(read line · stdin)",
+  );
 });
 
-test("distinguishes write_stdin input from polling without exposing characters", () => {
+test("distinguishes write_stdin actions without exposing characters", () => {
+  expect(formatToolCall("write_stdin", { session_id: 17, stop: true })).toBe("Stop(session 17)");
+  expect(formatToolCall("write_stdin", { session_id: 17, end_stdin: true })).toBe(
+    "EOF(session 17)",
+  );
   expect(formatToolCall("write_stdin", { session_id: 17 })).toBe("Poll(session 17)");
   expect(formatToolCall("write_stdin", { session_id: 17, chars: "" })).toBe("Poll(session 17)");
   expect(formatToolCall("write_stdin", { session_id: 17, chars: "\u0003secret" })).toBe(
@@ -45,6 +52,11 @@ test("summarizes apply_patch operations and targets without exposing the patch",
     "ApplyPatch(3 actions · add 1, move 1, delete 1 · a.ts, b.ts → c.ts, d.ts)",
   );
   expect(formatToolCall("apply_patch", { input: "*** Begin Patch" })).toBe("ApplyPatch");
+  expect(
+    formatToolCall("apply_patch", {
+      input: "*** Begin Patch\n*** Add File: a.ts\nnot an added line\n*** End Patch",
+    }),
+  ).toBe("ApplyPatch");
 });
 
 test("summarizes every web_run operation without serialized request arrays", () => {
