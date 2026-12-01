@@ -483,18 +483,17 @@ describe("delegated Code Mode capabilities (real embedded child)", () => {
     unsubscribe();
   });
 
-  it("honors SDK native defaults when no explicit ceiling is supplied", async () => {
+  it("does not fall back to native default tools when the SDK ceiling is missing", async () => {
     configure();
     writeFileSync(
       join(cwd, ".pi", "settings.json"),
-      JSON.stringify({ defaultTools: ["read", "codemode"], codemode: { mode: "only" } }),
+      JSON.stringify({ defaultTools: INITIAL, codemode: { mode: "only" } }),
     );
     const session = await open();
-    expect(session.getActiveToolNames().sort()).toEqual(["codemode", "read"]);
-    expect(session.getCallableToolNames()).not.toContain("exec_command");
-    const nested = await run("text(ALL_TOOLS.map(t=>t.name));");
-    expect(nested.isError, nested.text).toBe(false);
-    expect(nested.text).toMatch(/\["read"\]$/);
+    expect(session.getActiveToolNames()).toEqual([]);
+    expect(session.getCallableToolNames()).toEqual([]);
+    await session.reload();
+    expect(session.getCallableToolNames()).toEqual([]);
   });
   it("does not activate Code Mode against an explicit parent ceiling", async () => {
     configure();

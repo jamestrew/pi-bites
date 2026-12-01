@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
+import { previewManagedSkills } from "./managed-tools/skill-prompt.js";
 import { setup, textOf } from "./managed-tools/test/native-session.js";
 import registerContext, {
   availableContextTokens,
@@ -309,7 +310,12 @@ it("shows native Code Mode tools only under codemode before the first prompt", a
 it("advertises real skills with managed shell or read, but not without a reader", async () => {
   const h = await setup(undefined, {
     defaultTools: ["-read", "-bash", "+codemode", "+exec_command", "+write_stdin"],
-    extensionFactories: [registerContext],
+    extensionFactories: [
+      (pi) =>
+        registerContext(pi, (prompt, ctx) =>
+          previewManagedSkills(prompt, ctx.getSystemPromptOptions()),
+        ),
+    ],
     skills: {
       "fixture-skill":
         "---\nname: fixture-skill\ndescription: A test skill.\n---\n\nSkill fixture body.",
@@ -328,6 +334,14 @@ it("advertises real skills with managed shell or read, but not without a reader"
   expect(h.declarations[0]).toEqual(["codemode"]);
   expect(h.systemPrompts[0]).toContain("<name>fixture-skill</name>");
   expect(h.systemPrompts[0]).not.toMatch(/manual-skill|Skill fixture body\./);
+  expect(h.session.messages).toContainEqual(
+    expect.objectContaining({
+      role: "system",
+      sections: expect.objectContaining({
+        skills: expect.stringContaining("<name>fixture-skill</name>"),
+      }),
+    }),
+  );
 
   h.setTools(["codemode", "read"]);
   const readOnly = await h.run(`text(await tools.read({path:${JSON.stringify(path)}}))`);

@@ -1,13 +1,7 @@
-import { resolve } from "node:path";
-
 const MIN_YIELD_TIME_MS = 250;
 const MAX_YIELD_TIME_MS = 30_000;
 const MAX_EXEC_YIELD_TIME_MS = 30_000;
 export const DEFAULT_MAX_EMPTY_WRITE_YIELD_TIME_MS = 300_000;
-
-export function resolveWorkdir(baseCwd: string, workdir?: string): string {
-  return workdir ? resolve(baseCwd, workdir) : baseCwd;
-}
 
 export function clampExecYieldTime(
   yieldTimeMs: number | undefined,

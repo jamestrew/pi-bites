@@ -5,16 +5,16 @@
 ```ts
 const authorization = bashGate.captureSession(ctx);
 // Later, after validating the actual nested arguments:
-const execution = pinExecLaunch(args, stableToolContext);
+const launch = pinExecLaunch(args, stableToolContext);
 return authorization.authorize(
   {
     toolCallId: nestedCallId,
     toolName: "exec_command",
-    command: args.cmd,
-    execution,
+    command: launch.cmd,
+    execution: launch.execution,
     signal: cellSignal,
   },
-  () => execTool.execute(nestedCallId, args, cellSignal),
+  () => sessions.exec(launch, cellSignal),
 );
 ```
 
@@ -50,10 +50,11 @@ The bounded projection is:
 
 - `cwd`: absolute initial process working directory. Omitted/empty workdir uses the captured session directory; relative workdir resolves against it. Shell startup scripts or the command itself can subsequently change directories.
 - `shell`: absolute executable path. Bare names resolve via `PATH`; relative paths resolve from the launch directory. Managed commands use Bash in place of fish for Bourne syntax.
-- `login`: defaults true; Bourne shells receive `-lc` or `-c`. It does not imply `-i`.
+- `argv`: the shell switches preceding the separately recorded command.
+- `login`: defaults true. Bourne shells receive `-lc` instead of `-c`. It does not imply `-i`.
 - `stdin`: defaults false. Set it to true to open a writable pipe; no PTY is allocated.
 - Stock `bash` supplies its initial `cwd` and optional `requestedTimeoutSeconds`. Its shell and prefix are host-owned. This projection does not claim to inspect custom host spawn hooks or sandbox execution. Existing approval-wait timeout compensation is unchanged.
 
 `yield_time_ms` and `max_output_tokens` only control response waiting/output presentation, not the launched command, so they are excluded. The managed tools reject unknown input, including environment overrides. Host environment values are not copied into the review. No cell-wide approval, sandbox permissions, network controls, or reviewer investigation tools are introduced. Authorization IDs, human escalation, and version-1 authorization records retain their existing shape; execution context belongs to the pending review, not a reusable grant. Other trusted Pi extensions remain responsible for not rewriting an approved command in a later `tool_call` hook.
 
-Upstream grounding: `/home/jt/projects/codex` was verified at research baseline `a62e98d18c6550e3bea152ed1b89d1e931dca961`. Synchronous Guardian's `core/src/tools/approvals.rs` projects resolved argv, cwd and tty into `core/src/guardian/approval_request.rs`. Pi intentionally retains exact shell text plus resolved shell/login fields instead of Codex argv, uses Pi settings and executor-specific directory semantics, and omits Codex permission/justification fields that Pi does not implement. Pi 0.87.1's extension `tool_call` contract permits in-place changes to prepared, validated input before execution; no deferred callback reads a captured extension context here.
+Upstream grounding: `/home/jt/projects/codex` was verified at research baseline `a62e98d18c6550e3bea152ed1b89d1e931dca961`. Synchronous Guardian's `core/src/tools/approvals.rs` projects resolved argv, cwd and tty into `core/src/guardian/approval_request.rs`. Pi records exact shell text separately from the shell switches. It uses Pi settings and omits Codex permission fields that Pi does not implement. Managed authorization uses the individual tool execution signal. The session-wide `tool_call` hook does not expose the nested call signal.

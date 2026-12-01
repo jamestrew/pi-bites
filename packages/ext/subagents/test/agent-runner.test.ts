@@ -830,7 +830,7 @@ describe("embedded agent runner configuration", () => {
     );
   });
 
-  it("leaves default tool selection to Pi without injecting a custom helper", async () => {
+  it("uses an empty native ceiling when no tools were delegated", async () => {
     vi.mocked(resolveAgent).mockReturnValueOnce({
       type: "worker",
       matched: true,
@@ -852,7 +852,7 @@ describe("embedded agent runner configuration", () => {
     await runAgent(ctx, "worker", "go", { pi });
 
     const options = createAgentSession.mock.calls[0]![0]!;
-    expect(options.tools).toBeUndefined();
+    expect(options.tools).toEqual([]);
     expect(options.customTools).toBeUndefined();
   });
 });

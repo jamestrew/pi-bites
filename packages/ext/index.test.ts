@@ -157,6 +157,7 @@ describe("extension entrypoint", () => {
       expect(loaded.registerSpies.get("./managed-tools/index.js")).toHaveBeenCalledWith(
         loaded.pi,
         loaded.bashGate,
+        undefined,
       );
       expect(loaded.registerSpies.get("./context.js")).toHaveBeenCalledWith(
         loaded.pi,
@@ -273,7 +274,11 @@ describe("extension entrypoint", () => {
         input: ["text", "image"],
       },
       ui: { notify: vi.fn() },
-      sessionManager: { getSessionId: () => "assembled-session", getBranch: () => [] },
+      sessionManager: {
+        getSessionId: () => "assembled-session",
+        getBranch: () => [],
+        getEntries: () => [],
+      },
       modelRegistry: {},
       isProjectTrusted: () => true,
     };

@@ -18,7 +18,12 @@ import { createSubagents } from "./subagents/index.js";
 import { getActiveSubagent, getChildCollaboration } from "./subagents/subagent-context.js";
 import registerView from "./view/index.js";
 import registerManagedTools from "./managed-tools/index.js";
-import { type ExtensionAPI, type MarkdownTransformer } from "@earendil-works/pi-coding-agent";
+import { previewManagedSkills } from "./managed-tools/skill-prompt.js";
+import {
+  parseArgs,
+  type ExtensionAPI,
+  type MarkdownTransformer,
+} from "@earendil-works/pi-coding-agent";
 import { loadConfig, type BitesConfig } from "./config.js";
 import { registerBitesCommands } from "./config-ui.js";
 
@@ -73,7 +78,11 @@ export default async function (pi: ExtensionAPI) {
           () => configRef.current.subagents ?? {},
         );
   subagents?.registerTools();
-  registerManagedTools(pi, bashGate);
+  registerManagedTools(
+    pi,
+    bashGate,
+    isSubagent ? "sdk-ceiling" : parseArgs(process.argv.slice(2)).tools,
+  );
 
   if (isSubagent) return;
 
@@ -95,8 +104,10 @@ export default async function (pi: ExtensionAPI) {
     registerNotifications(pi, configRef, autoMode);
   if (!isNonInteractive && !disabled.has("spotme")) registerSpotme(pi);
   const previewPonytailPrompt = disabled.has("ponytail") ? undefined : registerPonytail(pi);
-  const previewSystemPrompt: ContextPromptPreview = (prompt) =>
-    previewPonytailPrompt?.(prompt) ?? prompt;
+  const previewSystemPrompt: ContextPromptPreview = (prompt, ctx) => {
+    const withSkills = previewManagedSkills(prompt, ctx.getSystemPromptOptions());
+    return previewPonytailPrompt?.(withSkills) ?? withSkills;
+  };
   if (!isNonInteractive && !disabled.has("context")) registerContext(pi, previewSystemPrompt);
   registerBitesCommands(pi);
 }

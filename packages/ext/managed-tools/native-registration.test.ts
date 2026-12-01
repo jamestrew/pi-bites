@@ -63,6 +63,25 @@ test("model switches preserve selected tools, native store, and yielded processe
   expect(textOf(polled)).toContain('"output":"later"');
   expect(textOf(polled)).toContain('"exit_code":3');
 });
+test("ineligible tools stay hidden; after reload on an ineligible model Pi requires reselection", async () => {
+  const h = await setup(undefined, {
+    defaultTools: ["codemode", "read", "view_image"],
+  });
+  const vision = h.runtime.getModel("native-test", "gpt-6.1-sol")!;
+  const text = h.runtime.getModel("native-test", "text-only")!;
+  await h.session.setModel(text);
+  expect(textOf(await h.run("text(ALL_TOOLS.map(t => t.name));"))).not.toContain("view_image");
+  await h.session.setModel(vision);
+  expect(h.session.getCallableToolNames()).toContain("view_image");
+
+  await h.session.setModel(text);
+  await h.run("text(42)");
+  await h.session.reload();
+  await h.session.setModel(vision);
+  expect(h.session.getActiveToolNames().sort()).toEqual(["codemode", "read"]);
+  h.setTools(["codemode", "read", "view_image"]);
+  expect(h.session.getCallableToolNames()).toContain("view_image");
+});
 test("shell-free sessions can read and load skills without discovering shell tools", async () => {
   const h = await setup(["read", "codemode", "tool_search"]);
   writeFileSync(join(h.cwd, "SKILL.md"), "fixture skill");
@@ -167,8 +186,9 @@ test("reviews the absolute shell executable used for each launch", async () => {
 test("native scripts retain independent bounded evidence for approval and saved results", async () => {
   const requests: CommandAuthorizationRequest[] = [];
   const h = await setup(undefined, { onAuthorization: (request) => requests.push(request) });
+  mkdirSync(join(h.cwd, "relative"));
   const result = await h.run(`
-    await tools.exec_command({cmd: "printf 'REAL_HEAD '; printf '%20000s' x; printf ' REAL_TAIL'", login: false});
+    await tools.exec_command({cmd: "printf 'REAL_HEAD '; printf '%20000s' x; printf ' REAL_TAIL'", workdir: "relative", login: false});
     await tools.exec_command({cmd: "printf done", login: false});
   `);
   expect(result.isError, textOf(result)).toBe(false);
@@ -176,6 +196,10 @@ test("native scripts retain independent bounded evidence for approval and saved 
   const evidence = JSON.stringify(requests[1]!.nestedEvidence);
   expect(evidence).toContain("REAL_HEAD");
   expect(evidence).toContain("REAL_TAIL");
+  expect(requests[1]!.nestedEvidence?.[0]).toMatchObject({
+    cwd: join(h.cwd, "relative"),
+    input: { workdir: join(h.cwd, "relative"), argv: ["-c"] },
+  });
   expect(evidence).toContain("omitted_approx_tokens");
   expect(evidence.length).toBeLessThan(6000);
   expect(result.result.details.reviewEvidence).toHaveLength(2);
@@ -288,26 +312,23 @@ test("unhandled script errors cancel pending approvals and retire owned launches
   expect(existsSync(join(h.cwd, "forbidden"))).toBe(false);
 });
 
-test.each(["session_tree", "session_start", "session_shutdown"] as const)(
+test.each(["tree", "reload", "shutdown"] as const)(
   "native %s retires shell handles without resurrecting live resources",
   async (event) => {
     const h = await setup();
+    await h.run("text('initial branch')");
+    const previous = h.session.sessionManager.getLeafId()!;
     const launched = await h.run(
       `store('old',await tools.exec_command({cmd:'echo $$ > owned.pid; sleep 60',login:false,yield_time_ms:250}));text(load('old'));`,
     );
     expect(launched.isError).toBe(false);
     const pid = Number(readFileSync(join(h.cwd, "owned.pid"), "utf8").trim());
-    await h.session.extensionRunner.emit({ type: event, reason: "reload" } as never);
-    await expect
-      .poll(() => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      })
-      .toBe(false);
+    expect(isAlive(pid)).toBe(true);
+    if (event === "tree") await h.session.navigateTree(previous, { summarize: false });
+    else if (event === "reload") await h.session.reload();
+    else await h.close();
+    await expect.poll(() => isAlive(pid)).toBe(false);
+    if (event !== "shutdown") expect(textOf(await h.run("text(42)"))).toContain("42");
   },
 );
 

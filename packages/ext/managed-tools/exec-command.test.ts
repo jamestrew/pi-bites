@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 
 import { createExecCommandTool } from "./exec/command-tool.js";
+import { pinExecLaunch, type ExecCommandInput } from "./exec/launch-context.js";
 import { createPipeOutputNormalizer } from "./exec/output.js";
 import { createExecSessionManager } from "./exec/session-manager.js";
 import { createWriteStdinTool } from "./exec/write-stdin-tool.js";
@@ -32,6 +33,20 @@ function manager(options: Parameters<typeof createExecSessionManager>[0] = {}) {
   });
   managers.push(sessions);
   return sessions;
+}
+
+function exec(
+  sessions: ReturnType<typeof manager>,
+  input: ExecCommandInput,
+  cwd: string,
+  signal?: AbortSignal,
+  update?: Parameters<ReturnType<typeof manager>["exec"]>[2],
+) {
+  return sessions.exec(
+    pinExecLaunch(input, { cwd, isProjectTrusted: () => false }),
+    signal,
+    update,
+  );
 }
 
 async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void> {
@@ -365,7 +380,8 @@ describe("exec_command and write_stdin", () => {
 
   test("yields a background session and polls it to completion", async () => {
     const sessions = manager();
-    const started = await sessions.exec(
+    const started = await exec(
+      sessions,
       { cmd: "printf start; sleep .35; printf end", yield_time_ms: 250, login: false },
       tempDir(),
     );
@@ -381,7 +397,8 @@ describe("exec_command and write_stdin", () => {
 
   test("returns a polled nonzero exit as a structured tool error", async () => {
     const sessions = manager();
-    const started = await sessions.exec(
+    const started = await exec(
+      sessions,
       { cmd: "printf start; sleep .35; printf failed; exit 9", yield_time_ms: 250, login: false },
       tempDir(),
     );
@@ -401,7 +418,8 @@ describe("exec_command and write_stdin", () => {
   test("honors foreground and empty-poll deadlines while output remains active", async () => {
     const sessions = manager();
     const activeCommand = "for value in 1 2 3 4 5 6; do printf $value; sleep .1; done; printf done";
-    const foreground = await sessions.exec(
+    const foreground = await exec(
+      sessions,
       {
         cmd: activeCommand,
         yield_time_ms: 250,
@@ -415,7 +433,8 @@ describe("exec_command and write_stdin", () => {
     expect(rest.exit_code).toBe(0);
     expect(foreground.output + rest.output).toBe("123456done");
 
-    const background = await sessions.exec(
+    const background = await exec(
+      sessions,
       {
         cmd: "sleep .3; for value in 1 2 3 4 5; do printf $value; sleep .1; done; printf done",
         yield_time_ms: 250,
@@ -440,7 +459,8 @@ describe("exec_command and write_stdin", () => {
 
   test("includes already-unread output in partial poll updates", async () => {
     const sessions = manager();
-    const started = await sessions.exec(
+    const started = await exec(
+      sessions,
       {
         cmd: "printf first; sleep .35; printf unread; sleep .35; printf final",
         yield_time_ms: 250,
@@ -465,9 +485,10 @@ describe("exec_command and write_stdin", () => {
   test("uses opt-in pipes, treats control-C as data, and stops explicitly", async () => {
     const sessions = manager();
     const cwd = tempDir();
-    const closed = await sessions.exec({ cmd: "read value || printf eof", login: false }, cwd);
+    const closed = await exec(sessions, { cmd: "read value || printf eof", login: false }, cwd);
     expect(closed).toMatchObject({ exit_code: 0, output: "eof" });
-    const interactive = await sessions.exec(
+    const interactive = await exec(
+      sessions,
       {
         cmd: "read value; printf 'got:%s' \"$value\"",
         stdin: true,
@@ -482,7 +503,8 @@ describe("exec_command and write_stdin", () => {
       yield_time_ms: 1000,
     });
     expect(answered).toMatchObject({ exit_code: 0, output: "got:hello" });
-    const running = await sessions.exec(
+    const running = await exec(
+      sessions,
       {
         cmd: 'node -e \'process.stdin.on("data", b => process.stdout.write(b.includes(3) ? "literal-control-c" : b))\'',
         stdin: true,
@@ -513,11 +535,12 @@ describe("exec_command and write_stdin", () => {
     const controller = new AbortController();
     controller.abort();
     await expect(
-      sessions.exec({ cmd: "echo no", login: false }, cwd, controller.signal),
+      exec(sessions, { cmd: "echo no", login: false }, cwd, controller.signal),
     ).rejects.toThrow(/aborted/i);
 
     const runningController = new AbortController();
-    const running = sessions.exec(
+    const running = exec(
+      sessions,
       {
         cmd: `sleep 60 & echo $! > ${JSON.stringify(pidFile)}; wait`,
         yield_time_ms: 5_000,
@@ -536,7 +559,8 @@ describe("exec_command and write_stdin", () => {
 
   test("bounds output with deterministic tail and truncation metadata", async () => {
     const sessions = manager({ maxSessionBufferChars: 512 });
-    const result = await sessions.exec(
+    const result = await exec(
+      sessions,
       {
         cmd: `${JSON.stringify(process.execPath)} -e ${JSON.stringify("process.stdout.write('x'.repeat(5000) + 'TAIL')")}`,
         max_output_tokens: 64,
@@ -569,7 +593,8 @@ describe("exec_command and write_stdin", () => {
     });
     managers.push(sessions);
     const outputChars = 20 * 1024 * 1024 + 4;
-    const result = await sessions.exec(
+    const result = await exec(
+      sessions,
       {
         cmd: `${JSON.stringify(process.execPath)} -e ${JSON.stringify("process.stdout.write('x'.repeat(20 * 1024 * 1024) + 'TAIL')")}`,
         yield_time_ms: 5_000,
@@ -587,8 +612,8 @@ describe("exec_command and write_stdin", () => {
   test("isolates concurrent, unknown, completed, and closed sessions", async () => {
     const sessions = manager();
     const [one, two] = await Promise.all([
-      sessions.exec({ cmd: "sleep .4; printf one", yield_time_ms: 250, login: false }, tempDir()),
-      sessions.exec({ cmd: "sleep 60; printf two", yield_time_ms: 250, login: false }, tempDir()),
+      exec(sessions, { cmd: "sleep .4; printf one", yield_time_ms: 250, login: false }, tempDir()),
+      exec(sessions, { cmd: "sleep 60; printf two", yield_time_ms: 250, login: false }, tempDir()),
     ]);
     expect([one.session_id, two.session_id]).toEqual([expect.any(Number), expect.any(Number)]);
     expect(one.session_id).not.toBe(two.session_id);
@@ -623,11 +648,13 @@ describe("exec_command and write_stdin", () => {
     const firstPidFile = join(cwd, "first.pid");
     const secondPidFile = join(cwd, "second.pid");
     await Promise.all([
-      sessions.exec(
+      exec(
+        sessions,
         { cmd: `echo $$ > ${JSON.stringify(firstPidFile)}; sleep 60`, yield_time_ms: 250 },
         cwd,
       ),
-      sessions.exec(
+      exec(
+        sessions,
         { cmd: `echo $$ > ${JSON.stringify(secondPidFile)}; sleep 60`, yield_time_ms: 250 },
         cwd,
       ),
@@ -643,7 +670,7 @@ describe("exec_command and write_stdin", () => {
     await sessions.shutdown();
     await sessions.shutdown();
     await waitUntil(() => pids.every((pid) => !processIsRunning(pid)));
-    await expect(sessions.exec({ cmd: "echo no" }, cwd)).rejects.toThrow(/shut down/i);
+    await expect(exec(sessions, { cmd: "echo no" }, cwd)).rejects.toThrow(/shut down/i);
   });
 });
 
@@ -660,24 +687,39 @@ test.each(["default", "absolute", "relative"])(
       getMode: () => "auto" as const,
       review: review as never,
     });
-    const tool = createExecCommandTool(manager());
-    const params = tool.prepareArguments!({
-      command: "printf '%s' \"$PWD\"; touch marker",
-      cwd: kind === "default" ? undefined : kind === "absolute" ? child : "child",
+    const tool = createExecCommandTool(manager(), { gate: harness.gate });
+    const params = {
+      cmd: "printf '%s' \"$PWD\"; touch marker",
+      ...(kind !== "default" ? { workdir: kind === "absolute" ? child : "child" } : {}),
       shell: " /bin/sh ",
       login: false,
-    });
-    const ctx = { ...harness.ctx, cwd };
-    const pending = harness.toolCall({ toolName: "exec_command", input: params }, ctx);
+    };
+    let stale = false;
+    const ctx = new Proxy(
+      { ...harness.ctx, cwd },
+      {
+        get(target, key) {
+          if (stale) throw new Error(`stale context: ${String(key)}`);
+          return Reflect.get(target, key);
+        },
+      },
+    );
+    const command = params.cmd;
+    const pending = tool.execute("direct", params, undefined, undefined, ctx as never);
     await vi.waitFor(() => expect(review).toHaveBeenCalledOnce());
     expect(review.mock.calls[0]?.[0]).toMatchObject({
-      command: params.cmd,
-      execution: { cwd: expected, shell: "/bin/sh", login: false, stdin: false },
+      command,
+      execution: { cwd: expected, shell: "/bin/sh", argv: ["-c"], login: false, stdin: false },
     });
-    ctx.cwd = tempDir();
+    stale = true;
+    Object.assign(params, {
+      cmd: "printf wrong",
+      workdir: tempDir(),
+      shell: "/does-not-exist",
+      login: true,
+    });
     decision.resolve({ outcome: "allow" });
-    await expect(pending).resolves.toBeUndefined();
-    const result = await tool.execute("direct", params, undefined, undefined, ctx as never);
+    const result = await pending;
     expect(result.details.output).toBe(expected);
     expect(existsSync(join(expected, "marker"))).toBe(true);
   },

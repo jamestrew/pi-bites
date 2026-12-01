@@ -2,7 +2,17 @@ import { accessSync, constants, statSync } from "node:fs";
 import { basename, delimiter, resolve } from "node:path";
 import { getAgentDir, getShellConfig, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionContext } from "../tool-execution.js";
-import { resolveWorkdir } from "./shell.js";
+
+export interface ExecCommandInput {
+  cmd: string;
+  workdir?: string;
+  shell?: string;
+  stdin?: boolean;
+  login?: boolean;
+  yield_time_ms?: number;
+  max_yield_time_ms?: number;
+  max_output_tokens?: number;
+}
 
 function resolveExecutable(name: string, cwd: string): string {
   const candidates = name.includes("/")
@@ -20,12 +30,13 @@ function resolveExecutable(name: string, cwd: string): string {
   throw new Error(`Shell executable not found or not executable: ${name}`);
 }
 
-/** Resolve once before approval, then use these same fields for the launch. */
+/** The actual argv, not another shell/settings lookup after approval. */
 export function pinExecLaunch(
-  input: { workdir?: string; shell?: string; login?: boolean; stdin?: boolean },
+  input: ExecCommandInput,
   ctx: Pick<ToolExecutionContext, "cwd" | "isProjectTrusted">,
 ) {
-  const cwd = resolveWorkdir(ctx.cwd, input.workdir);
+  if (process.platform === "win32") throw new Error("exec_command requires Unix process groups");
+  const cwd = resolve(ctx.cwd, input.workdir || ".");
   const requested =
     input.shell?.trim() ||
     getShellConfig(
@@ -34,9 +45,22 @@ export function pinExecLaunch(
       }).getShellPath(),
     ).shell;
   // Keep the historical Bourne syntax contract when Pi is configured with fish.
-  const shell = resolveExecutable(basename(requested) === "fish" ? "bash" : requested, cwd);
+  const path = resolveExecutable(basename(requested) === "fish" ? "bash" : requested, cwd);
+  const { shell, args } = getShellConfig(path);
   const login = input.login ?? true;
-  const stdin = input.stdin ?? false;
-  Object.assign(input, { workdir: cwd, shell, login, stdin });
-  return { cwd, shell, login, stdin };
+  return {
+    cmd: input.cmd,
+    execution: {
+      cwd,
+      shell,
+      argv: args.map((arg) => (login && arg === "-c" ? "-lc" : arg)),
+      login,
+      stdin: input.stdin ?? false,
+    },
+    yield_time_ms: input.yield_time_ms,
+    max_yield_time_ms: input.max_yield_time_ms,
+    max_output_tokens: input.max_output_tokens,
+  };
 }
+
+export type PinnedExecLaunch = ReturnType<typeof pinExecLaunch>;
