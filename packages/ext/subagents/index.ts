@@ -337,7 +337,7 @@ export function createSubagents(
     };
     const ui = ctx.ui;
     const hasUI = ctx.hasUI;
-    const cwd = ctx.cwd;
+    const cwd = request.execution.cwd;
     // Snapshot the parent reviewer dependencies before any deferred callback runs.
     const reviewCtx = {
       modelRegistry: ctx.modelRegistry,

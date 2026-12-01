@@ -335,11 +335,7 @@ export async function openAgentSession(
     scopedModels: parent.scopedModels,
     // SDK tools is a persistent registry ceiling, not only the initial active list.
     // Discovery and model switches cannot expand the parent's explicit permission ceiling.
-    ...(options.allowedTools
-      ? { tools: allowedTools.filter((name) => options.allowedTools?.includes(name)) }
-      : noExtensions
-        ? { tools: toolNames }
-        : {}),
+    tools: allowedTools.filter((name) => options.allowedTools?.includes(name)),
     resourceLoader: loader,
   };
   if (thinkingLevel) {

@@ -28,6 +28,7 @@ export type { ApprovalRequest } from "./events.js";
 export interface CommandExecutionContext {
   cwd: string;
   shell?: string;
+  argv?: readonly string[];
   login?: boolean;
   stdin?: boolean;
   requestedTimeoutSeconds?: number;
@@ -199,7 +200,6 @@ export default function registerBashGate(
   function captureSession(ctx: ExtensionContext): CommandAuthorizationSession {
     const ownerSignal = owner.signal;
     const contextSignal = ctx.signal;
-    const cwd = ctx.cwd;
     const hasUI = ctx.hasUI;
     const ui = ctx.ui;
     const sessionManager = ctx.sessionManager;
@@ -215,7 +215,7 @@ export default function registerBashGate(
     return {
       async authorize(request, launch) {
         const { command, toolName, toolCallId } = request;
-        const execution = { ...request.execution };
+        const execution = structuredClone(request.execution);
         const nestedEvidence = structuredClone(request.nestedEvidence);
         ownerSignal.throwIfAborted();
         if (!toolCallId || usedCallIds.has(toolCallId))
@@ -290,7 +290,12 @@ export default function registerBashGate(
             }
 
             if (observation) observation.route = "broker";
-            const subagentGate = { cwd, command, toolName, requiresHuman: false } as const;
+            const subagentGate = {
+              cwd: execution.cwd,
+              command,
+              toolName,
+              requiresHuman: false,
+            } as const;
             pi.events.emit("bites:bash_gate", subagentGate);
             try {
               const reasons = matchedPatterns.flatMap((match) =>
@@ -386,14 +391,14 @@ export default function registerBashGate(
                   { ...reviewCtx, signal },
                 )
             : undefined;
-          const autoGate = { cwd, command, toolName, requiresHuman: false } as const;
+          const autoGate = { cwd: execution.cwd, command, toolName, requiresHuman: false } as const;
           if (review) pi.events.emit("bites:bash_gate", autoGate);
           try {
             const result = await wait(
               requestCommandApproval({
                 pi,
                 ui,
-                cwd,
+                cwd: execution.cwd,
                 command,
                 toolName,
                 signal,
@@ -483,15 +488,23 @@ export default function registerBashGate(
     if (!command) return undefined;
     const gateStartMs = Date.now();
     try {
-      const execution =
-        command.toolName === "exec_command"
-          ? pinExecLaunch(input, ctx)
-          : {
-              cwd: ctx.cwd,
-              ...(typeof input.timeout === "number"
-                ? { requestedTimeoutSeconds: input.timeout }
-                : {}),
-            };
+      let execution: CommandExecutionContext;
+      if (command.toolName === "exec_command") {
+        // A separately registered exec_command still uses the event-based policy.
+        const pinned = pinExecLaunch({ ...input, cmd: command.command }, ctx).execution;
+        Object.assign(input, {
+          workdir: pinned.cwd,
+          shell: pinned.shell,
+          login: pinned.login,
+          stdin: pinned.stdin,
+        });
+        execution = pinned;
+      } else {
+        execution = {
+          cwd: ctx.cwd,
+          ...(typeof input.timeout === "number" ? { requestedTimeoutSeconds: input.timeout } : {}),
+        };
+      }
       await captureSession(ctx).authorize(
         { ...command, execution, toolCallId: event.toolCallId || randomUUID() },
         () => undefined,

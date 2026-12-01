@@ -70,6 +70,7 @@ describe("embedded agent runner (real pi session)", () => {
     const session = await openAgentSession(ctx, "worker", {
       pi: options.pi ?? makePi(),
       isolated: options.isolated,
+      allowedTools: ["read", "bash", "edit", "write"],
       agentId: "e2e-agent",
       model,
       onSessionCreated: (session) => {

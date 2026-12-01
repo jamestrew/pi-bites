@@ -31,6 +31,28 @@ function harness() {
       tool.execute("call", { path }, signal, undefined, { cwd } as never),
   };
 }
+function rgbaPng(width: number, height: number) {
+  const chunk = (type: string, data: Buffer) => {
+    const bytes = Buffer.alloc(12 + data.length);
+    bytes.writeUInt32BE(data.length);
+    bytes.write(type, 4);
+    data.copy(bytes, 8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+    return bytes;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6; // RGBA, 8 bits per channel
+  return Buffer.concat([
+    Buffer.from(fixtures.png, "base64").subarray(0, 8),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc(height * (1 + width * 4)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 describe("view_image", () => {
   test.each(["png", "jpeg", "webp"] as const)(
     "validates %s and preserves bytes independently of filename",
@@ -52,46 +74,42 @@ describe("view_image", () => {
       await expect(h.run("fixture")).rejects.toThrow(/PNG, JPEG, and WebP only/);
     },
   );
-  test("validates every animated WebP frame without changing the original bytes", async () => {
+  test("rejects animated WebP rather than validating just one frame", async () => {
     const h = harness();
     // Two lossy VP8 frames with alpha.
     const data =
       "UklGRtwAAABXRUJQVlA4WAoAAAASAAAAAQAAAQAAQU5JTQYAAAD/////AABBTk1GVgAAAAAAAAAAAAEAAAEAAMgAAAJBTFBIBQAAAACAgICAAFZQOCAwAAAA0AEAnQEqAgACAAIANCWgAnS6AfgAA7AA/vDEC/8guWF1yNf/ID/kB/yA//jyAAAAQU5NRlIAAAAAAAAAAAABAAABAADIAAACQUxQSAUAAAAAcHBwcABWUDggLAAAAJABAJ0BKgIAAgACADQloAJ0ugADmAD+9+Sf/4U1/4kL/4kL/wpr18AU8SAA";
     const bytes = Buffer.from(data, "base64");
     writeFileSync(join(h.cwd, "animated.webp"), bytes);
-    expect((await h.run("animated.webp")).content).toEqual([
-      { type: "image", mimeType: "image/webp", data },
-    ]);
-    const lastFrame = bytes.lastIndexOf("VP8 ");
-    bytes.fill(0, lastFrame + 8);
-    writeFileSync(join(h.cwd, "corrupt.webp"), bytes);
-    await expect(h.run("corrupt.webp")).rejects.toThrow(/Invalid image/);
+    await expect(h.run("animated.webp")).rejects.toThrow(/Animated WebP is not supported/);
   });
-  test("validates a 4096 × 4096 RGBA PNG within the decode limit", async () => {
+  test("preserves legal JPEG marker fill and rejects truncated scans", async () => {
     const h = harness();
-    const chunk = (type: string, data: Buffer) => {
-      const bytes = Buffer.alloc(12 + data.length);
-      bytes.writeUInt32BE(data.length);
-      bytes.write(type, 4);
-      data.copy(bytes, 8);
-      bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
-      return bytes;
-    };
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(4096);
-    header.writeUInt32BE(4096, 4);
-    header[8] = 8;
-    header[9] = 6; // RGBA, 8 bits per channel
-    const png = Buffer.concat([
-      Buffer.from(fixtures.png, "base64").subarray(0, 8),
-      chunk("IHDR", header),
-      chunk("IDAT", deflateSync(Buffer.alloc(4096 * (1 + 4096 * 4)))),
-      chunk("IEND", Buffer.alloc(0)),
+    const jpeg = Buffer.from(fixtures.jpeg, "base64");
+    const sof = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+    expect(sof).toBeGreaterThan(0);
+    const filled = Buffer.concat([jpeg.subarray(0, sof), Buffer.from([0xff]), jpeg.subarray(sof)]);
+    writeFileSync(join(h.cwd, "fill.jpg"), filled);
+    expect((await h.run("fill.jpg")).content).toEqual([
+      { type: "image", mimeType: "image/jpeg", data: filled.toString("base64") },
     ]);
-    writeFileSync(join(h.cwd, "max.png"), png);
-    expect((await h.run("max.png")).content).toEqual([
+    for (const truncated of [
+      jpeg.subarray(0, -2),
+      Buffer.concat([jpeg.subarray(0, -8), jpeg.subarray(-2)]),
+    ]) {
+      writeFileSync(join(h.cwd, "truncated.jpg"), truncated);
+      await expect(h.run("truncated.jpg")).rejects.toThrow(/Invalid image/);
+    }
+  });
+  test("bounds decoding independently of the encoded bytes and dimension caps", async () => {
+    const h = harness();
+    const png = rgbaPng(2048, 2048);
+    writeFileSync(join(h.cwd, "bounded.png"), png);
+    expect((await h.run("bounded.png")).content).toEqual([
       { type: "image", mimeType: "image/png", data: png.toString("base64") },
     ]);
+    writeFileSync(join(h.cwd, "over-budget.png"), rgbaPng(4096, 4096));
+    await expect(h.run("over-budget.png")).rejects.toThrow(/Invalid image/);
   });
   test("rejects oversized, nonregular, malformed and overdimensioned files", async () => {
     const h = harness();
@@ -103,9 +121,7 @@ describe("view_image", () => {
     invalid.fill(0, 40, 50);
     writeFileSync(join(h.cwd, "bad"), invalid);
     await expect(h.run("bad")).rejects.toThrow(/Invalid image/);
-    const huge = Buffer.from(fixtures.png, "base64");
-    huge.writeUInt32BE(4097, 16);
-    writeFileSync(join(h.cwd, "huge"), huge);
+    writeFileSync(join(h.cwd, "huge"), rgbaPng(4097, 1));
     await expect(h.run("huge")).rejects.toThrow(/4096/);
   });
   test("snapshots cwd and cancels decoding without a provider request", async () => {

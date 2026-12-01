@@ -2,7 +2,6 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
-import { getImageDimensions } from "@earendil-works/pi-tui";
 import type { OwnedToolDefinition } from "../tool-execution.js";
 import { Type } from "typebox";
 import { fitLine, sanitizeSingleLine } from "../../shared/terminal-text.js";
@@ -50,15 +49,6 @@ async function loadImage(path: string, signal?: AbortSignal) {
         ? "image/webp"
         : undefined;
   if (!mimeType) throw new Error("view_image supports PNG, JPEG, and WebP only (not GIF)");
-  const dimensions = getImageDimensions(bytes.toString("base64"), mimeType);
-  if (
-    !dimensions ||
-    !dimensions.widthPx ||
-    !dimensions.heightPx ||
-    dimensions.widthPx > 4096 ||
-    dimensions.heightPx > 4096
-  )
-    throw new Error("Invalid image or dimensions exceed 4096 pixels");
   await new Promise<void>((resolve, reject) => {
     signal?.throwIfAborted();
     const worker = new Worker(new URL("./decode-worker.mjs", import.meta.url), {
@@ -98,7 +88,8 @@ export function createViewImageTool(): OwnedToolDefinition<typeof parameters, Vi
   return {
     name: "view_image",
     label: "view_image",
-    description: "Decode and view a local PNG, JPEG, or WebP image, preserving its original bytes.",
+    description:
+      "Decode and view a local PNG, JPEG, or still WebP image, preserving its original bytes.",
     promptSnippet: "Decode and view a local image file",
     parameters,
     outputSchema: Type.Object({ image_url: Type.String(), detail: Type.Literal("original") }),

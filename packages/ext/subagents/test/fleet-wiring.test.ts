@@ -225,6 +225,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:r-yolo", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-yolo",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm build.txt",
       labels: ["rm"],
@@ -264,6 +265,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:r-switch", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-switch",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm build.txt",
       labels: ["rm"],
@@ -295,6 +297,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:r-manual", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-manual",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm build.txt",
       labels: ["rm"],
@@ -340,6 +343,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
       pi.events.on(`subagents:bash_gate:approval:reply:${id}`, replies);
       pi.events.emit("subagents:bash_gate:approval", {
         requestId: id,
+        execution: { cwd: process.cwd() },
         agentId: "child",
         title: "child",
         command: `rm ${id}`,
@@ -393,6 +397,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.emit("bites:bash_gate", { requiresHuman: false });
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-manual-pending",
+      execution: { cwd: process.cwd() },
       agentId,
       title: "worker",
       command: "git push origin main",
@@ -434,6 +439,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:r1", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r1",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "git commit -m test",
       labels: ["git commit"],
@@ -445,6 +451,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     expect(review).toHaveBeenCalledWith(
       {
         command: "git commit -m test",
+        execution: { cwd: process.cwd() },
         subagentContext: "<subagent context unavailable>",
       },
       expect.objectContaining({
@@ -471,6 +478,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
 
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-session-change",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm build.txt",
       labels: ["rm"],
@@ -516,6 +524,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.emit("bites:bash_gate", { requiresHuman: false });
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-automode-pending",
+      execution: { cwd: process.cwd() },
       agentId,
       title: "worker",
       command: "rm build.txt",
@@ -570,6 +579,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:r-override", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "r-override",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm build.txt",
       labels: ["rm"],
@@ -842,6 +852,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     pi.events.on("subagents:bash_gate:approval:reply:strict", reply);
     pi.events.emit("subagents:bash_gate:approval", {
       requestId: "strict",
+      execution: { cwd: process.cwd() },
       title: "worker",
       command: "rm production",
       labels: ["rm"],

@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:os";
-import { getShellConfig } from "@earendil-works/pi-coding-agent";
+import type { PinnedExecLaunch } from "./launch-context.js";
 import { createPipeOutputNormalizer, truncateToTail } from "./output.js";
 import { makeExecResult, makeSnapshotSince } from "./results.js";
 import { registerAbortHandler, waitForExitOrDeadline } from "./wait.js";
-import { clampExecYieldTime, clampWriteYieldTime, resolveWorkdir } from "./shell.js";
+import { clampExecYieldTime, clampWriteYieldTime } from "./shell.js";
 
 export interface UnifiedExecResult {
   chunk_id: string;
@@ -14,17 +14,6 @@ export interface UnifiedExecResult {
   exit_code?: number | undefined;
   session_id?: number | undefined;
   original_token_count?: number | undefined;
-}
-export interface ExecCommandInput {
-  cmd: string;
-  workdir?: string | undefined;
-  shell?: string | undefined;
-  env?: NodeJS.ProcessEnv | undefined;
-  stdin?: boolean | undefined;
-  login?: boolean | undefined;
-  yield_time_ms?: number | undefined;
-  max_yield_time_ms?: number | undefined;
-  max_output_tokens?: number | undefined;
 }
 export interface WriteStdinInput {
   session_id: number;
@@ -147,30 +136,19 @@ export function createExecSessionManager(options: ExecSessionManagerOptions = {}
     completed.clear();
   }
   return {
-    async exec(
-      input: ExecCommandInput,
-      cwd: string,
-      signal?: AbortSignal,
-      update?: ExecSessionUpdateCallback,
-    ) {
+    async exec(launch: PinnedExecLaunch, signal?: AbortSignal, update?: ExecSessionUpdateCallback) {
       if (shutdown) throw new Error("exec manager is shut down");
       signal?.throwIfAborted();
-      if (process.platform === "win32")
-        throw new Error("exec_command requires Unix process groups");
       if (groups.size >= 64)
         throw new Error(
           "exec_command has reached its 64 owned-process limit; stop a session first",
         );
-      const config = getShellConfig(input.shell);
-      const args = [...config.args];
-      if (input.login !== false && args.includes("-c")) args[args.indexOf("-c")] = "-lc";
-      const stdinCommand = config.commandTransport === "stdin";
-      if (!stdinCommand) args.push(input.cmd);
-      const child = spawn(config.shell, args, {
-        cwd: resolveWorkdir(cwd, input.workdir),
-        env: { ...baseEnv, ...input.env },
+      const { cwd, shell, argv, stdin } = launch.execution;
+      const child = spawn(shell, [...argv, launch.cmd], {
+        cwd,
+        env: baseEnv,
         detached: true,
-        stdio: [input.stdin || stdinCommand ? "pipe" : "ignore", "pipe", "pipe"],
+        stdio: [stdin ? "pipe" : "ignore", "pipe", "pipe"],
       });
       // IDs saved in Code Mode store must not alias a new process after reload.
       let id: number;
@@ -179,7 +157,7 @@ export function createExecSessionManager(options: ExecSessionManagerOptions = {}
       } while (commands.has(id));
       const session: Session = {
         id,
-        command: input.cmd,
+        command: launch.cmd,
         child,
         buffer: "",
         bufferStartOffset: 0,
@@ -241,24 +219,20 @@ export function createExecSessionManager(options: ExecSessionManagerOptions = {}
         exitTimer.unref();
       });
       child.once("close", (code, sig) => finalize(code, sig));
-      if (stdinCommand && child.stdin) {
-        child.stdin.write(`${input.cmd}\n`);
-        if (!input.stdin) child.stdin.end();
-      }
       const removeAbort = registerAbortHandler(signal, () => terminate(session));
       try {
         return await collect(
           session,
           clampExecYieldTime(
-            input.yield_time_ms,
+            launch.yield_time_ms,
             10000,
-            !!input.stdin,
+            !!stdin,
             options.minNonInteractiveExecYieldTimeMs ?? 250,
-            input.max_yield_time_ms,
+            launch.max_yield_time_ms,
           ),
           signal,
           update,
-          input.max_output_tokens,
+          launch.max_output_tokens,
         );
       } finally {
         removeAbort();

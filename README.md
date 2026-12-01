@@ -113,15 +113,22 @@ want direct tools only.
 - `web_run` is only available on the stock `openai-codex` Responses route with
   Codex OAuth. It does not fall back to that account from other providers.
 - `view_image` is only available on image-capable models. It validates local
-  PNG, JPEG, and WebP files and emits the original bytes. In Code Mode, use
-  `image(await tools.view_image({path: "fixture.png"}))` to send the result to the
-  model. A live work-Copilot vision comparison is still unverified.
+  PNG, JPEG, and still WebP files and emits the original bytes. Files over
+  32 MiB or 4096 pixels on either axis are rejected. Some smaller images still
+  exceed the 128 MiB decode budget. Animated WebP and GIF are not supported.
+  In Code Mode, use `image(await tools.view_image({path: "fixture.png"}))` to send
+  the result to the model. A live work-Copilot vision comparison is still unverified.
+
+Pi 1.4 drops model-ineligible tools from its active selection. If `web_run` or
+`view_image` is missing after reloading, resuming, or changing branches, switch
+to an eligible model and select the tool again.
 
 The Codex adapter, `apply_patch`, and the `codexAdapter` config section and
 routing options are retired. Pi does not migrate adapter selection checkpoints.
-If resuming an old session leaves a tool missing, reselect only the intended
-tools with Pi's tool selector or `--tools`; do not add shell tools to a shell-free
-session.
+On old branches without a native tool loadout, shell tools are off unless
+explicitly selected with `--tools`. To enable them after resuming, use Pi's tool
+selector and run a turn to record the selection before reloading. Reselect only
+the tools you intend to grant.
 
 ### Subagents
 

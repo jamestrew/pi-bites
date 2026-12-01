@@ -70,6 +70,8 @@ export async function setup(
     codemodeMode?: "on" | "only";
     config?: BitesConfig;
     defaultTools?: string[];
+    diskSettings?: boolean;
+    explicitTools?: string[];
     excludeTools?: string[];
     noTools?: "all" | "builtin";
     persist?: boolean;
@@ -83,6 +85,7 @@ export async function setup(
   } = {},
 ) {
   const config = { current: options.config ?? {} };
+  const explicitTools = options.explicitTools ?? selected;
   const ui = {
     select: vi.fn(async () => "Allow once" as string | undefined),
     notify: vi.fn(),
@@ -110,20 +113,20 @@ export async function setup(
     apiKey: "test",
     authHeader: true,
     baseUrl: "http://localhost",
-    models: ["gpt-6.1-sol", "claude"].map((id) => ({
+    models: ["gpt-6.1-sol", "claude", "text-only"].map((id) => ({
       id,
       name: id,
       reasoning: false,
-      input: ["text", "image"],
+      input: id === "text-only" ? ["text"] : ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 200000,
       maxTokens: 100,
     })),
   });
-  const settingsManager = SettingsManager.inMemory({
+  const settings = {
     compaction: { enabled: false },
     retry: { enabled: false },
-    codemode: { mode: options.codemodeMode ?? "only" },
+    codemode: { mode: options.codemodeMode ?? ("only" as const) },
     defaultTools: options.defaultTools ?? [
       "edit",
       "write",
@@ -133,7 +136,13 @@ export async function setup(
       "web_run",
       "view_image",
     ],
-  });
+  };
+  const writeSettings = (defaultTools: string[]) =>
+    writeFileSync(join(cwd, "settings.json"), JSON.stringify({ ...settings, defaultTools }));
+  if (options.diskSettings) writeSettings(settings.defaultTools);
+  const settingsManager = options.diskSettings
+    ? SettingsManager.create(cwd, cwd)
+    : SettingsManager.inMemory(settings);
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir: cwd,
@@ -173,7 +182,7 @@ export async function setup(
                 }),
               })
             : undefined;
-        registerManagedTools(pi, gate);
+        registerManagedTools(pi, gate, explicitTools);
       },
       createCodemodeExtension(),
       ...(options.extensionFactories ?? []),
@@ -192,7 +201,7 @@ export async function setup(
         ? SessionManager.create(cwd, join(cwd, "sessions"))
         : SessionManager.inMemory(cwd, {}, options.entries)),
     settingsManager,
-    ...(selected ? { tools: selected } : {}),
+    ...(explicitTools ? { tools: explicitTools } : {}),
     ...(options.excludeTools ? { excludeTools: options.excludeTools } : {}),
     ...(options.noTools ? { noTools: options.noTools } : {}),
   });
@@ -207,9 +216,12 @@ export async function setup(
     await close();
     if (!saved) rmSync(cwd, { recursive: true, force: true });
   });
-  await session.bindExtensions(
-    options.gate ? { uiContext: ui as unknown as ExtensionUIContext } : {},
-  );
+  await session.bindExtensions({
+    ...(options.gate ? { uiContext: ui as unknown as ExtensionUIContext } : {}),
+    onError(error) {
+      throw new Error(error.error);
+    },
+  });
   const events: any[] = [];
   session.subscribe((event) => events.push(event));
   let seq = 0;
@@ -240,6 +252,7 @@ export async function setup(
     events,
     declarations,
     systemPrompts,
+    writeSettings,
     cwd,
     runtime,
     config,

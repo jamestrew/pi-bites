@@ -64,35 +64,77 @@ test("resume retains ordinary tool additions/removals and defaults only never-me
     expect(reopened.session.getCallableToolNames()).not.toContain(name);
 });
 
-test("legacy adapter checkpoints do not infer shell permissions", async () => {
+const timestamp = new Date(0).toISOString();
+const legacyCheckpoint: FileEntry = {
+  type: "custom",
+  id: "legacy",
+  parentId: null,
+  timestamp,
+  customType: "pi-bites:codex-tool-selection",
+  data: {
+    version: 1,
+    tools: ["read", "codemode"],
+    disabledVisible: [],
+    projection: { kind: "active", displaced: [], visible: ["codemode"] },
+  },
+};
+const oldTurn = (withCheckpoint: boolean): FileEntry => ({
+  type: "message",
+  id: "old-turn",
+  parentId: withCheckpoint ? legacyCheckpoint.id : null,
+  timestamp,
+  message: { role: "user", content: "A turn from the old session", timestamp: 0 },
+});
+const normalDefaults = ["-read", "-bash", "+codemode", "+exec_command", "+write_stdin"];
+
+test.each(["conversation", "checkpoint", "both"] as const)(
+  "old history without a native tool loadout never gains implicit shell tools (%s)",
+  async (history) => {
+    const prior = history === "checkpoint" ? legacyCheckpoint : oldTurn(history === "both");
+    const h = await setup(undefined, {
+      defaultTools: normalDefaults,
+      entries: history === "both" ? [legacyCheckpoint, prior] : [prior],
+    });
+    const assertShellFree = async () => {
+      const result = await h.run("text(ALL_TOOLS.map(t=>t.name));");
+      expect(result.isError, textOf(result)).toBe(false);
+      expect(textOf(result)).not.toMatch(/exec_command|write_stdin/);
+    };
+    await assertShellFree();
+    h.setTools(["codemode", "read", "exec_command", "write_stdin"]);
+    expect(
+      textOf(await h.run("text(await tools.exec_command({cmd:'printf selected',login:false}));")),
+    ).toContain("selected");
+    const reselected = h.session.sessionManager.getLeafId()!;
+    await h.session.navigateTree(prior.id, { summarize: false });
+    await assertShellFree();
+    await h.session.navigateTree(reselected, { summarize: false });
+    await h.session.reload();
+    expect(h.session.getCallableToolNames()).toContain("exec_command");
+    expect(h.session.getCallableToolNames()).toContain("write_stdin");
+  },
+);
+test("the resume guard keeps only explicitly added CLI tools on an unknown loadout", async () => {
+  const h = await setup(undefined, {
+    defaultTools: normalDefaults,
+    explicitTools: ["+exec_command"],
+    entries: [oldTurn(false)],
+  });
+  expect(h.session.getCallableToolNames()).toContain("exec_command");
+  expect(h.session.getCallableToolNames()).not.toContain("write_stdin");
+});
+
+test("reload does not activate newly configured shell defaults on an unknown loadout", async () => {
   const h = await setup(undefined, {
     defaultTools: ["read", "codemode"],
-    entries: [
-      {
-        type: "custom",
-        id: "legacy",
-        parentId: null,
-        timestamp: new Date(0).toISOString(),
-        customType: "pi-bites:codex-tool-selection",
-        data: {
-          selection: [
-            "read",
-            "bash",
-            "edit",
-            "write",
-            "exec_command",
-            "write_stdin",
-            "apply_patch",
-          ],
-          displaced: ["read", "bash"],
-        },
-      } as FileEntry,
-    ],
+    diskSettings: true,
+    entries: [oldTurn(false)],
   });
-  const result = await h.run(`text(ALL_TOOLS.map(t=>t.name));`);
-  expect(result.isError, textOf(result)).toBe(false);
-  expect(h.session.getActiveToolNames().sort()).toEqual(["codemode", "read"]);
-  expect(textOf(result)).not.toContain("exec_command");
-  await h.session.setModel(h.runtime.getModel("native-test", "claude")!);
-  expect(h.session.getActiveToolNames().sort()).toEqual(["codemode", "read"]);
+  h.writeSettings(["+bash", ...normalDefaults.filter((name) => name !== "-bash")]);
+  await h.session.reload();
+  expect(h.session.settingsManager.getDefaultTools()).toContain("exec_command");
+  expect(h.session.getActiveToolNames()).toContain("codemode");
+  for (const shell of ["bash", "exec_command", "write_stdin"]) {
+    expect(h.session.getCallableToolNames()).not.toContain(shell);
+  }
 });

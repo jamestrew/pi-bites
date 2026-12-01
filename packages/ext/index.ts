@@ -18,6 +18,7 @@ import { createSubagents } from "./subagents/index.js";
 import { getActiveSubagent, getChildCollaboration } from "./subagents/subagent-context.js";
 import registerView from "./view/index.js";
 import registerManagedTools from "./managed-tools/index.js";
+import { previewManagedSkills } from "./managed-tools/skill-prompt.js";
 import {
   parseArgs,
   type ExtensionAPI,
@@ -82,7 +83,7 @@ export default async function (pi: ExtensionAPI) {
           { fleetUI: !isT3Rpc },
         );
   subagents?.registerTools();
-  registerManagedTools(pi, bashGate);
+  registerManagedTools(pi, bashGate, isSubagent ? "sdk-ceiling" : cliArgs?.tools);
 
   if (isSubagent) return;
 
@@ -105,8 +106,10 @@ export default async function (pi: ExtensionAPI) {
     registerNotifications(pi, configRef, autoMode);
   if (!isNonInteractive && !disabled.has("spotme")) registerSpotme(pi);
   const previewPonytailPrompt = disabled.has("ponytail") ? undefined : registerPonytail(pi);
-  const previewSystemPrompt: ContextPromptPreview = (prompt) =>
-    previewPonytailPrompt?.(prompt) ?? prompt;
+  const previewSystemPrompt: ContextPromptPreview = (prompt, ctx) => {
+    const withSkills = previewManagedSkills(prompt, ctx.getSystemPromptOptions());
+    return previewPonytailPrompt?.(withSkills) ?? withSkills;
+  };
   if (terminalUI && !disabled.has("context")) registerContext(pi, previewSystemPrompt);
   if (!isT3Rpc) registerBitesCommands(pi);
 }

@@ -1,7 +1,12 @@
 import { pinExecLaunch } from "./launch-context.js";
 import { Text, truncateToWidth } from "@earendil-works/pi-tui";
-import { keyHint, type AgentToolResult } from "@earendil-works/pi-coding-agent";
-import type { OwnedToolDefinition, ToolExecutionContext } from "../tool-execution.js";
+import {
+  keyHint,
+  type AgentToolResult,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import type { BashGateController } from "../../bash-gate/index.js";
+import type { observeScripts } from "../script-observations.js";
 import { Type, type Static } from "typebox";
 
 import { sanitizeText } from "../../shared/terminal-text.js";
@@ -191,11 +196,12 @@ function canonicalArguments(args: unknown): Static<typeof parameters> {
 
 export function createExecCommandTool(
   sessions: ExecSessionManager,
-): OwnedToolDefinition<
-  typeof parameters,
-  UnifiedExecResult,
-  { startedAt?: number; endedAt?: number }
-> {
+  options: {
+    gate?: Pick<BashGateController, "captureSession">;
+    isSelected?: () => boolean;
+    observeLaunch?: ReturnType<typeof observeScripts>["launch"];
+  } = {},
+): ToolDefinition<typeof parameters, UnifiedExecResult, { startedAt?: number; endedAt?: number }> {
   return {
     name: "exec_command",
     label: "exec_command",
@@ -206,24 +212,35 @@ export function createExecCommandTool(
     parameters,
     outputSchema: shellOutputSchema,
     prepareArguments: canonicalArguments,
-    async execute(_toolCallId, params, signal, onUpdate, ctx: ToolExecutionContext) {
-      // Pi extension contexts are session-bound. Snapshot everything before the
-      // first await so continuations cannot dereference a replaced session.
-      const cwd = ctx.cwd;
-      const execution = pinExecLaunch(params, ctx);
-      const input = {
-        cmd: params.cmd,
-        workdir: execution.cwd,
-        shell: execution.shell,
-        login: execution.login,
-        stdin: execution.stdin,
-        yield_time_ms: params.yield_time_ms,
-        max_output_tokens: params.max_output_tokens,
+    async execute(id, params, signal, onUpdate, ctx) {
+      // Resolve before any approval; neither the gate nor the launch needs a live ctx afterward.
+      signal?.throwIfAborted();
+      const launch = pinExecLaunch(params, ctx);
+      const authorization = options.gate?.captureSession(ctx);
+      const observation = options.observeLaunch?.(id, launch);
+      const run = async () => {
+        signal?.throwIfAborted();
+        if (options.isSelected?.() === false) throw new Error("exec_command is unselected");
+        const result = await sessions.exec(launch, signal, (update) => {
+          observation?.remember(update.session_id);
+          onUpdate?.(shellToolResult(update, launch.cmd));
+        });
+        observation?.remember(result.session_id);
+        return shellToolResult(result, launch.cmd);
       };
-      const result = await sessions.exec(input, cwd, signal, (update) =>
-        onUpdate?.(shellToolResult(update, params.cmd)),
-      );
-      return shellToolResult(result, params.cmd);
+      return authorization
+        ? await authorization.authorize(
+            {
+              toolCallId: id,
+              toolName: "exec_command",
+              command: launch.cmd,
+              execution: launch.execution,
+              ...(signal ? { signal } : {}),
+              ...(observation ? { nestedEvidence: observation.nestedEvidence } : {}),
+            },
+            run,
+          )
+        : await run();
     },
     renderCall(args, theme, context) {
       if (context.executionStarted) context.state.startedAt ??= Date.now();
