@@ -42,6 +42,7 @@ describe("config JSON schema", () => {
       maxConcurrent: 3,
       fleetView: true,
     },
+    toolActivity: { enabled: true },
     disable: ["notifications"],
   } satisfies {
     [K in Exclude<keyof BitesConfig, "$schema">]-?: Required<NonNullable<BitesConfig[K]>>;
@@ -89,6 +90,7 @@ describe("config JSON schema", () => {
     { subagents: { maxConcurrent: "3" } },
     { subagents: { maxConcurrent: 1.5 } },
     { subagents: { fleetView: "on" } },
+    { toolActivity: { enabled: "yes" } },
     { disable: ["unknown"] },
   ])("rejects invalid values %j in both schema and loader", async (value) => {
     const { parseBitesConfig } = await import("./config.js");
@@ -191,6 +193,7 @@ describe("loadConfig", () => {
       JSON.stringify({
         autoCompaction: { thresholdTokens: 150_000 },
         smallModel: { model: "github-copilot/claude-haiku-4.5", thinking: "low" },
+        toolActivity: { enabled: true },
       }),
     );
     mkdirSync(join(project, ".pi"));
@@ -199,6 +202,7 @@ describe("loadConfig", () => {
       JSON.stringify({
         autoCompaction: { thresholdTokens: 120_000 },
         smallModel: { thinking: "minimal" },
+        toolActivity: { enabled: false },
       }),
       { flag: "wx" },
     );
@@ -217,6 +221,9 @@ describe("loadConfig", () => {
 
     const config = loadConfig(project);
     expect(config.autoCompaction?.thresholdTokens).toBe(120_000);
+    expect(config.toolActivity?.enabled).toBe(false);
+    rmSync(join(project, ".pi", "pi-bites.json"));
+    expect(loadConfig(project).toolActivity?.enabled).toBe(true);
     expect(config.smallModel).toEqual({
       model: "github-copilot/claude-haiku-4.5",
       thinking: "minimal",
@@ -242,6 +249,7 @@ describe("loadConfig", () => {
         autoCompaction: {},
         autoMode: {},
         subagents: {},
+        toolActivity: {},
       });
       expect(error).toHaveBeenCalledWith(expect.stringContaining("failed to parse project-local"));
     } finally {

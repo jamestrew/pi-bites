@@ -1,4 +1,5 @@
 import type { BitesConfig } from "./config.js";
+import type { ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 const registerModules = [
@@ -31,6 +32,8 @@ async function loadExtension(
     argv?: string[];
     subagent?: string;
     realManagedTools?: boolean;
+    realCustomTools?: boolean;
+    toolActivity?: boolean;
   } = {},
 ) {
   vi.resetModules();
@@ -44,9 +47,14 @@ async function loadExtension(
     isYolo: vi.fn(() => false),
     captureSession: vi.fn(),
   };
-  if (options.realManagedTools) vi.doUnmock("./managed-tools/index.js");
+  const real = new Set<RegisterModule>();
+  if (options.realManagedTools) real.add("./managed-tools/index.js");
+  if (options.realCustomTools) real.add("./tools.js");
   for (const modulePath of registerModules) {
-    if (modulePath === "./managed-tools/index.js" && options.realManagedTools) continue;
+    if (real.has(modulePath)) {
+      vi.doUnmock(modulePath);
+      continue;
+    }
     const spy = vi.fn();
     if (modulePath === "./bash-gate/index.js") spy.mockReturnValue(bashGate);
     if (modulePath === "./ponytail/index.js") spy.mockReturnValue(previewPonytailPrompt);
@@ -67,8 +75,12 @@ async function loadExtension(
   vi.doUnmock("@earendil-works/pi-coding-agent");
 
   const loadConfig = vi.fn(
-    (_cwd: string, _warn?: (message: string) => void): BitesConfig =>
-      options.disable ? { disable: options.disable } : {},
+    (_cwd: string, _warn?: (message: string) => void): BitesConfig => ({
+      ...(options.disable && { disable: options.disable }),
+      ...(options.toolActivity !== undefined && {
+        toolActivity: { enabled: options.toolActivity },
+      }),
+    }),
   );
   const registerBitesCommands = vi.fn();
   vi.doMock("./config.js", () => ({
@@ -100,6 +112,8 @@ async function loadExtension(
         activeTools.push(tool.name);
     }),
     registerMarkdownTransformer: vi.fn(),
+    registerToolRenderer: vi.fn(),
+    registerShortcut: vi.fn(),
     appendEntry: vi.fn(),
     sendMessage: vi.fn(),
     getActiveTools: vi.fn(() => activeTools),
@@ -317,4 +331,37 @@ describe("extension entrypoint", () => {
       loaded.restoreArgv();
     }
   });
+});
+
+test.each([true, false])("production read expansion with tool activity %s", async (enabled) => {
+  const { pi, restoreArgv } = await loadExtension({
+    realCustomTools: true,
+    toolActivity: enabled,
+  });
+  try {
+    const { initTheme, ToolExecutionComponent } = await import("@earendil-works/pi-coding-agent");
+    initTheme("dark");
+    const call = pi.registerTool.mock.calls
+      .map(([tool]) => tool)
+      .find((tool) => tool.name === "read") as ToolRenderers;
+    const resolve = pi.registerToolRenderer.mock.calls[0]?.[0];
+    const row = new ToolExecutionComponent(
+      "read",
+      "fixture",
+      { path: "fixture.txt" },
+      { showImages: false },
+      resolve ? resolve("read", () => call) : call,
+      { requestRender() {} } as never,
+      process.cwd(),
+    );
+    row.updateResult({
+      content: [{ type: "text", text: "A distinctive read result" }],
+      isError: false,
+    });
+    expect(row.render(80).join("\n")).not.toContain("A distinctive read result");
+    row.setExpanded(true);
+    expect(row.render(80).join("\n").includes("A distinctive read result")).toBe(enabled);
+  } finally {
+    restoreArgv();
+  }
 });

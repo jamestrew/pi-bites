@@ -111,7 +111,7 @@ async function prepareEdit(cwd: string, input: EditInput, writable: boolean) {
   }
 }
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI, { expandReadOutput = false } = {}) {
   const cwd = process.cwd();
   const originalReadDef = createReadToolDefinition(cwd);
   const originalBashDef = createBashToolDefinition(cwd);
@@ -132,6 +132,7 @@ export default function (pi: ExtensionAPI) {
     description: `${originalReadDef.description} ${readDescriptionSuffix}`,
 
     renderResult(result: AgentToolResult<ReadToolDetails | undefined>, options, theme, context) {
+      if (expandReadOutput) return renderReadResult(result, options, theme, context);
       return stripReadExpandHint(
         renderReadResult(result, { ...options, expanded: false }, theme, context),
       );

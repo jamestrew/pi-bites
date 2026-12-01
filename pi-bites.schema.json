@@ -170,6 +170,17 @@
       },
       "additionalProperties": false
     },
+    "toolActivity": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Fold adjacent read and ls calls in the interactive transcript."
+        }
+      },
+      "additionalProperties": false
+    },
     "disable": {
       "type": "array",
       "items": {

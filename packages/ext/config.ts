@@ -233,6 +233,16 @@ export const BitesConfigSchema = Type.Object(
     autoCompaction: Type.Optional(AutoCompactionSchema),
     autoMode: Type.Optional(AutoModeSchema),
     subagents: Type.Optional(SubagentsSchema),
+    toolActivity: Type.Optional(
+      Type.Object({
+        enabled: Type.Optional(
+          Type.Boolean({
+            default: false,
+            description: "Fold adjacent read and ls calls in the interactive transcript.",
+          }),
+        ),
+      }),
+    ),
     disable: Type.Optional(
       Type.Array(Type.Enum(EXTENSION_NAMES), {
         description:
@@ -321,6 +331,7 @@ export function loadConfig(cwd: string): BitesConfig {
     autoCompaction: { ...global.autoCompaction, ...project.autoCompaction },
     autoMode: { ...global.autoMode, ...project.autoMode },
     subagents: { ...global.subagents, ...project.subagents },
+    toolActivity: { ...global.toolActivity, ...project.toolActivity },
     ...(disableUnion.length > 0 ? { disable: disableUnion } : {}),
   };
 }

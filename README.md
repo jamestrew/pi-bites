@@ -77,6 +77,27 @@ and queued subagents; the confirmation warns before applying.
 Extension disable lists are unioned: to re-enable an extension disabled in both
 scopes, enable it in both.
 
+### Tool activity groups
+
+To fold adjacent `read` and `ls` calls, set this in `pi-bites.json` or enable
+`toolActivity.enabled` in `/bites`, then reload:
+
+```json
+{
+  "toolActivity": { "enabled": true }
+}
+```
+
+Press **Alt+G** to open or close the groups. If another action uses **Alt+G**,
+run `/tool-activity` instead. In Pi's fullscreen mode, click a group to toggle
+it, then click a call to see its output. Pi's tool-output shortcut (**Ctrl+O**
+by default) still expands tool output independently. Opting in also restores
+Pi's native expansion for direct reads.
+
+Only batches in one assistant response fold. Failed calls and calls with images
+stay visible and break a group. Assistant prose and other tools, including Code
+Mode, are unchanged. Folding affects only the interactive transcript.
+
 ### Code Mode sessions
 
 Pi owns Code Mode and tool selection. For a shell-enabled setup, put this in Pi's

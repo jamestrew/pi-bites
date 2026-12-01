@@ -17,6 +17,7 @@ import registerSessionTracker from "./session-tracker/index.js";
 import { createSubagents } from "./subagents/index.js";
 import { getActiveSubagent, getChildCollaboration } from "./subagents/subagent-context.js";
 import registerView from "./view/index.js";
+import registerToolActivity from "./tool-activity.js";
 import registerManagedTools from "./managed-tools/index.js";
 import { previewManagedSkills } from "./managed-tools/skill-prompt.js";
 import {
@@ -55,6 +56,8 @@ export default async function (pi: ExtensionAPI) {
   const startupConfig = loadConfig(process.cwd());
   configRef.current = startupConfig;
   const disabled = new Set(startupConfig.disable ?? []);
+  const toolActivity =
+    !isSubagent && !isNonInteractive && startupConfig.toolActivity?.enabled === true;
 
   pi.on("session_start", async (_event, ctx) => {
     configRef.current = loadConfig(ctx.cwd);
@@ -63,7 +66,7 @@ export default async function (pi: ExtensionAPI) {
   const autoMode =
     isSubagent || disabled.has("autoMode") ? undefined : registerAutoMode(pi, configRef);
   const bashGate = disabled.has("bashGate") ? undefined : registerBashGate(pi, configRef, autoMode);
-  if (!disabled.has("tools")) registerCustomTools(pi);
+  if (!disabled.has("tools")) registerCustomTools(pi, { expandReadOutput: toolActivity });
   if (!disabled.has("autoCompaction")) registerAutoCompaction(pi, configRef);
   const getAllowedTools = () => pi.getActiveTools();
   const subagents = disabled.has("subagents")
@@ -86,6 +89,7 @@ export default async function (pi: ExtensionAPI) {
 
   if (isSubagent) return;
 
+  if (toolActivity) registerToolActivity(pi);
   if (!disabled.has("view")) registerView(pi);
   if (!isNonInteractive && !disabled.has("sessionTracker"))
     registerSessionTracker(pi, configRef, autoMode);
