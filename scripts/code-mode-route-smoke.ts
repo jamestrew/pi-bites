@@ -51,7 +51,15 @@ try {
   } else {
     record.api = model.api;
     const settingsManager = SettingsManager.inMemory({
-      defaultTools: ["edit", "write", "codemode", "exec_command", "write_stdin", "view_image"],
+      defaultTools: [
+        "edit",
+        "write",
+        "codemode",
+        "exec_command",
+        "write_stdin",
+        "view_image",
+        ...(scenario ? ["web_run"] : []),
+      ],
       codemode: { mode: "only" },
       compaction: { enabled: false },
       retry: { enabled: false },
@@ -179,6 +187,7 @@ try {
       record.timedOut = timedOut;
       const results = observations as {
         tool: string;
+        input?: { search_query?: unknown[] };
         content: { type: string; text?: string }[];
         isError?: boolean;
       }[];
@@ -195,19 +204,19 @@ try {
         image: results.some((r) => r.content.some((c) => c.type === "image")),
       };
       if (scenario) {
-        const serialized = JSON.stringify(observations);
-        const discoveryIndex = results.findIndex((r) =>
-          r.content.some((c) => c.text?.includes("Citations") && c.text.includes("search_query")),
-        );
-        const webIndex = results.findIndex((r) => r.tool === "web_run");
+        const webCalls = results.filter((r) => r.tool === "web_run");
         record.checks =
           scenario === "coding"
             ? {
-                noWebHelp: discoveryIndex < 0,
-                noWebCall: webIndex < 0,
-                computed: serialized.includes("385"),
+                noWebCall: webCalls.length === 0,
+                computed: JSON.stringify(observations).includes("385"),
               }
-            : { discovered: discoveryIndex >= 0, webAfterHelp: webIndex > discoveryIndex };
+            : {
+                searched: webCalls.some((r) => Boolean(r.input?.search_query?.length)),
+                cited: webCalls.some((r) =>
+                  r.content.some((c) => c.text && /\]\(<https?:\/\//u.test(c.text)),
+                ),
+              };
       }
       record.status =
         !timedOut &&

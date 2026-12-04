@@ -160,6 +160,7 @@ describe("extension entrypoint", () => {
         loaded.pi,
         loaded.bashGate,
         undefined,
+        { useDefaults: true },
       );
       expect(loaded.registerSpies.get("./context.js")).toHaveBeenCalledWith(
         loaded.pi,

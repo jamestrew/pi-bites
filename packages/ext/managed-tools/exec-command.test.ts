@@ -92,11 +92,12 @@ describe("exec_command and write_stdin", () => {
         output: `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`,
       },
     };
+    const keyHint = vi.fn((_key: string, label: string) => `alt+e ${label}`);
     const collapsed = tool.renderResult!(
       result,
       { expanded: false, isPartial: false },
       theme as never,
-      { state: {} } as never,
+      { state: {}, keyHint } as never,
     )
       .render(200)
       .map((line) => line.trimEnd());
@@ -106,7 +107,8 @@ describe("exec_command and write_stdin", () => {
     expect(collapsed.at(-3)).toBe("");
     expect(collapsed.at(-2)).toBe("<dim>Took 1.3s · ~6 input tokens</dim>");
     expect(collapsed.at(-1)).toContain("<dim>... (5 earlier lines,");
-    expect(collapsed.at(-1)).toContain("to expand");
+    expect(collapsed.at(-1)).toContain("alt+e to expand");
+    expect(keyHint).toHaveBeenCalledWith("app.tools.expand", "to expand");
     expect(collapsed.at(-1)?.endsWith("<dim>)</dim>")).toBe(true);
 
     const expanded = tool.renderResult!(

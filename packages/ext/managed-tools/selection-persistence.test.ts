@@ -87,6 +87,61 @@ const oldTurn = (withCheckpoint: boolean): FileEntry => ({
 });
 const normalDefaults = ["-read", "-bash", "+codemode", "+exec_command", "+write_stdin"];
 
+test("pi-bites selects managed tools in a fresh session without native tool settings", async () => {
+  const h = await setup(undefined, { useManagedDefaults: true });
+  expect(h.session.getActiveToolNames()).toEqual(
+    expect.arrayContaining([
+      "edit",
+      "write",
+      "codemode",
+      "exec_command",
+      "write_stdin",
+      "view_image",
+    ]),
+  );
+  expect(h.session.getActiveToolNames()).not.toContain("bash");
+  expect(h.session.getActiveToolNames()).not.toContain("read");
+  expect(textOf(await h.run("text(ALL_TOOLS.map(t=>t.name).join(','));"))).toContain(
+    "exec_command",
+  );
+});
+
+test("pi-bites preserves an explicit shell-free default selection", async () => {
+  const h = await setup(undefined, { defaultTools: ["read"], useManagedDefaults: true });
+  expect(h.session.getActiveToolNames()).toEqual(["read"]);
+});
+
+test("pi-bites does not seed managed defaults into old histories", async () => {
+  const h = await setup(undefined, { useManagedDefaults: true, entries: [oldTurn(false)] });
+  expect(h.session.getActiveToolNames()).toEqual(["read", "edit", "write"]);
+});
+
+test("a manual shell command before the first model turn preserves the configured tools", async () => {
+  const h = await setup(undefined, {
+    defaultTools: normalDefaults,
+    entries: [
+      {
+        type: "message",
+        id: "manual-shell",
+        parentId: null,
+        timestamp,
+        message: {
+          role: "bashExecution",
+          command: "printf manual",
+          output: "manual",
+          exitCode: 0,
+          cancelled: false,
+          truncated: false,
+          timestamp: 0,
+        },
+      },
+    ],
+  });
+  const result = await h.run("text(ALL_TOOLS.map(t=>t.name).sort().join(','));");
+  expect(result.isError, textOf(result)).toBe(false);
+  expect(textOf(result)).toMatch(/exec_command.*write_stdin/);
+});
+
 test.each(["conversation", "checkpoint", "both"] as const)(
   "old history without a native tool loadout never gains implicit shell tools (%s)",
   async (history) => {

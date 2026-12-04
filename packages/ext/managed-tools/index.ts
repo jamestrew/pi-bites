@@ -15,7 +15,21 @@ import { createViewImageTool } from "./view-image/tool.js";
 import { createWebRunTool, isWebRunAvailable, renderCitationMarkers } from "./web-run/tool.js";
 
 const SHELL_TOOLS = ["bash", "powershell", "exec_command", "write_stdin"];
+const MANAGED_DEFAULTS = ["codemode", "exec_command", "write_stdin", "web_run", "view_image"];
 type ExplicitTools = readonly string[] | "sdk-ceiling";
+
+function isHistorical(ctx: ExtensionContext) {
+  // A manual ! command can precede the first model turn and has no model tool selection.
+  return ctx.sessionManager
+    .getEntries()
+    .some(
+      (entry) =>
+        (entry.type === "message" &&
+          entry.message.role !== "system" &&
+          entry.message.role !== "bashExecution") ||
+        (entry.type === "custom" && entry.customType === "pi-bites:codex-tool-selection"),
+    );
+}
 
 function restrictUnknownShellSelection(
   pi: ExtensionAPI,
@@ -33,14 +47,7 @@ function restrictUnknownShellSelection(
         (entry.message.toolsAdded !== undefined || entry.message.toolsRemoved !== undefined),
     );
   if (nativeLoadout) return;
-  const historical = ctx.sessionManager
-    .getEntries()
-    .some(
-      (entry) =>
-        (entry.type === "message" && entry.message.role !== "system") ||
-        (entry.type === "custom" && entry.customType === "pi-bites:codex-tool-selection"),
-    );
-  if (!historical) return;
+  if (!isHistorical(ctx)) return;
 
   // No legacy payload is interpreted. A subsequent native selection can grant the tools.
   const active = pi.getActiveTools();
@@ -50,11 +57,12 @@ function restrictUnknownShellSelection(
   if (safe.length !== active.length) pi.setActiveTools(safe);
 }
 
-/** Ordinary tools: Pi owns selection, Code Mode, discovery, and presentation. */
+/** Ordinary tools with optional defaults for fresh, unrestricted parent sessions. */
 export default function registerManagedTools(
   pi: ExtensionAPI,
   gate?: BashGateController,
   explicitTools?: ExplicitTools,
+  { useDefaults = false } = {},
 ): void {
   gate?.manageExecCommand();
   const sessions = createExecSessionManager();
@@ -154,7 +162,22 @@ export default function registerManagedTools(
   pi.registerMarkdownTransformer((markdown, ctx) =>
     ctx.messageType === "assistant" ? renderCitationMarkers(markdown) : markdown,
   );
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", async (event, ctx) => {
+    if (
+      useDefaults &&
+      (event.reason === "startup" || event.reason === "new") &&
+      pi.getSettings().defaultTools === undefined &&
+      !isHistorical(ctx) &&
+      !ctx.sessionManager
+        .getBranch()
+        .some((entry) => entry.type === "message" && entry.message.role === "system")
+    ) {
+      const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+      if (MANAGED_DEFAULTS.slice(0, 3).every((name) => registered.has(name))) {
+        const active = pi.getActiveTools().filter((name) => name !== "read" && name !== "bash");
+        pi.setActiveTools([...new Set([...active, ...MANAGED_DEFAULTS])]);
+      }
+    }
     restrictUnknownShellSelection(pi, ctx, explicitTools);
     syncModel(ctx.model, true);
     await retire();

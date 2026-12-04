@@ -79,23 +79,13 @@ scopes, enable it in both.
 
 ### Code Mode sessions
 
-Pi owns Code Mode and tool selection. For a shell-enabled setup, put this in Pi's
-`~/.pi/agent/settings.json` or `.pi/settings.json` (not `pi-bites.json`):
+In fresh sessions, pi-bites selects `codemode`, `exec_command`, `write_stdin`,
+`web_run`, and `view_image` in place of `read` and `bash`. Explicit Pi tool
+settings and CLI tool flags take precedence. Running `pi -ne` uses Pi's stock
+tool defaults when `defaultTools` is unset.
 
-```json
-{
-  "defaultTools": [
-    "-read",
-    "-bash",
-    "+codemode",
-    "+exec_command",
-    "+write_stdin",
-    "+web_run",
-    "+view_image"
-  ],
-  "codemode": { "mode": "only" }
-}
-```
+To present callable tools inside Code Mode, set `"codemode": { "mode": "only" }`
+in Pi's settings. Pi's native Code Mode reads this option.
 
 Any model can use this setup. File changes use `edit` and `write`; the subagent
 collaboration tools stay direct. For shell-free sessions, select `read` and
@@ -125,10 +115,10 @@ to an eligible model and select the tool again.
 
 The Codex adapter, `apply_patch`, and the `codexAdapter` config section and
 routing options are retired. Pi does not migrate adapter selection checkpoints.
-On old branches without a native tool loadout, shell tools are off unless
-explicitly selected with `--tools`. To enable them after resuming, use Pi's tool
-selector and run a turn to record the selection before reloading. Reselect only
-the tools you intend to grant.
+On old branches without a native tool loadout, shell tools require explicit
+selection. To resume with the managed shell, run
+`pi --continue --tools +codemode,+exec_command,+write_stdin`. Run a turn to
+record the selection. For a shell-free branch, omit both managed shell tools.
 
 ### Subagents
 

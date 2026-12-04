@@ -46,10 +46,10 @@ export default async function (pi: ExtensionAPI) {
   };
   const configRef: { current: BitesConfig } = { current: {} };
   const isSubagent = getActiveSubagent() != null;
-  const cliArgs = isSubagent ? undefined : parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2));
   const isNonInteractive = process.argv.some((arg) => arg === "--print" || arg === "-p");
   // A T3 terminal can also launch interactive Pi. The injected bridge identifies the RPC host.
-  const isT3Rpc = cliArgs?.mode === "rpc" && Boolean(process.env.T3_PI_MCP_EXTENSION_PATH);
+  const isT3Rpc = args.mode === "rpc" && Boolean(process.env.T3_PI_MCP_EXTENSION_PATH);
   const terminalUI = !isNonInteractive && !isT3Rpc;
 
   // Load config eagerly at startup to resolve the disable list.
@@ -83,7 +83,10 @@ export default async function (pi: ExtensionAPI) {
           { fleetUI: !isT3Rpc },
         );
   subagents?.registerTools();
-  registerManagedTools(pi, bashGate, isSubagent ? "sdk-ceiling" : cliArgs?.tools);
+  registerManagedTools(pi, bashGate, isSubagent ? "sdk-ceiling" : args.tools, {
+    useDefaults:
+      !isSubagent && !args.tools && !args.noTools && !args.noBuiltinTools && !args.excludeTools,
+  });
 
   if (isSubagent) return;
 

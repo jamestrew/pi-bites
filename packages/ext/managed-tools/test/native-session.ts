@@ -70,6 +70,7 @@ export async function setup(
     codemodeMode?: "on" | "only";
     config?: BitesConfig;
     defaultTools?: string[];
+    useManagedDefaults?: boolean;
     diskSettings?: boolean;
     explicitTools?: string[];
     excludeTools?: string[];
@@ -142,7 +143,10 @@ export async function setup(
   if (options.diskSettings) writeSettings(settings.defaultTools);
   const settingsManager = options.diskSettings
     ? SettingsManager.create(cwd, cwd)
-    : SettingsManager.inMemory(settings);
+    : SettingsManager.inMemory({
+        ...settings,
+        defaultTools: options.useManagedDefaults ? options.defaultTools : settings.defaultTools,
+      });
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir: cwd,
@@ -182,7 +186,7 @@ export async function setup(
                 }),
               })
             : undefined;
-        registerManagedTools(pi, gate, explicitTools);
+        registerManagedTools(pi, gate, explicitTools, { useDefaults: options.useManagedDefaults });
       },
       createCodemodeExtension(),
       ...(options.extensionFactories ?? []),

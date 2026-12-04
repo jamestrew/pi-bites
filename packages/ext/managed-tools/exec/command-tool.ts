@@ -20,9 +20,11 @@ interface RenderTheme {
   fg(role: string, text: string): string;
 }
 
-function expandHint(): string {
+function expandHint(context: { keyHint?: typeof keyHint }): string {
   try {
-    return keyHint("app.tools.expand", "to expand");
+    return (
+      context.keyHint?.("app.tools.expand", "to expand") ?? keyHint("app.tools.expand", "to expand")
+    );
   } catch {
     return "ctrl+o to expand";
   }
@@ -91,7 +93,11 @@ export function renderExecResult(
     onHiddenContent?: (hidden: boolean) => void;
   },
   theme: RenderTheme,
-  context: { isError: boolean; state: { startedAt?: number; endedAt?: number } },
+  context: {
+    isError: boolean;
+    state: { startedAt?: number; endedAt?: number };
+    keyHint?: typeof keyHint;
+  },
 ) {
   if (!options.isPartial || context.isError) context.state.endedAt ??= Date.now();
   const output = execOutput(result);
@@ -125,7 +131,9 @@ export function renderExecResult(
       }
       if (hidden > 0) {
         const hint =
-          theme.fg("dim", `... (${hidden} earlier lines, `) + expandHint() + theme.fg("dim", ")");
+          theme.fg("dim", `... (${hidden} earlier lines, `) +
+          expandHint(context) +
+          theme.fg("dim", ")");
         rendered.push(truncateToWidth(hint, width, "…"));
       }
       return rendered.length ? ["", ...rendered] : rendered;
