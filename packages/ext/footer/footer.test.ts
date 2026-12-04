@@ -140,6 +140,7 @@ const processPi: Pick<ExtensionAPI, "exec"> = {
       stdout: result.stdout,
       stderr: result.stderr,
       killed: false,
+      truncated: false,
     };
   },
 };

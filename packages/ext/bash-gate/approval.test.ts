@@ -254,7 +254,7 @@ describe("command approval workflow", () => {
     expect(options.ui.select).toHaveBeenCalledWith(
       expect.stringContaining("Needs approval"),
       ["Allow once", 'Allow for session ("rm")', "Export command", "Deny"],
-      { signal: options.signal },
+      { signal: options.signal, blockedKind: "permission" },
     );
     expect(options.pi.events.emit.mock.calls).toEqual([
       [

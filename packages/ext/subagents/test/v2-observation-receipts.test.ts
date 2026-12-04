@@ -88,7 +88,7 @@ it("freezes rich loaded-agent rows without adding activity to the model-facing l
   expect(lines[0]).toBe("list_agents /root 2 loaded");
   expect(lines[1]).toBe("/root running");
   expect(lines[2]).toMatch(
-    /^\/root\/audit_auth completed · v2-mail\/test-model off · [\d.]+s · 0 tools · ↑[\d.]+k? ↓2/,
+    /^\/root\/audit_auth completed · v2-mail\/test-model off · [\d.]+s · 0 tools · ↓2 W[\d.]+k?$/,
   );
   expect(lines[2]).not.toMatch(/\$|CH/);
   expect(lines.join("\n")).not.toMatch(/subagents|→|finished/);

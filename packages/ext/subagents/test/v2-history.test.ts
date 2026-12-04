@@ -36,7 +36,7 @@ it.each(["1", "2", "99"])(
   async (fork_turns) => {
     const h = harness(cleanup);
     const parent: SessionManager = h.ctx.sessionManager;
-    const anthropic = getModel("anthropic", "claude-sonnet-4-5");
+    const anthropic = getModel("anthropic", "claude-sonnet-5-5");
     const openai = getModel("openai", "gpt-5");
     const toolCall = (id: string) => {
       const source = id === "first-call" ? openai : anthropic;

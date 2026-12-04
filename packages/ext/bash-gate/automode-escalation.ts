@@ -58,7 +58,7 @@ export async function promptAutoModeEscalation({
       const choice = await ui.select(
         prompt,
         ["Allow once", ...(rememberAllowance ? [allowSession] : []), "Export command", "Deny"],
-        ...(signal ? [{ signal }] : []),
+        { signal, blockedKind: "permission" },
       );
       signal?.throwIfAborted();
       checkCurrent?.();

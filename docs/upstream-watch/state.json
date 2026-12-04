@@ -1,9 +1,10 @@
 {
-  "lastCheckedVersion": "1.4.0",
-  "lastCheckedAt": "2026-10-24",
+  "lastCheckedVersion": "1.8.0",
+  "lastCheckedAt": "2026-12-04",
   "reports": [
     "docs/upstream-watch/latest.md",
     "docs/upstream-watch/review-1.0.0.md",
-    "docs/upstream-watch/review-1.4.0.md"
+    "docs/upstream-watch/review-1.4.0.md",
+    "docs/upstream-watch/review-1.8.0.md"
   ]
 }

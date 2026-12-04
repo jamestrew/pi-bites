@@ -21,7 +21,9 @@ const readDescriptionSuffix = [
   "If you need more context, read a larger window.",
 ].join(" ");
 
-function stripReadExpandHint<T extends { render(width: number): string[] }>(component: T): T {
+function stripReadExpandHint<T extends { render(width: number): readonly string[] }>(
+  component: T,
+): T {
   const originalRender = component.render.bind(component);
   component.render = (width: number) =>
     originalRender(width).map((line) => line.replace(/,\s+\S*ctrl\+o\S*\s+to expand\)/i, ")"));

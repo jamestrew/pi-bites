@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-version=$(pi -v)
+version=${1:-$(pi -v)}
 
 bun pm pkg set \
   "devDependencies.@earendil-works/pi-coding-agent=$version" \

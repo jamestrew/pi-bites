@@ -65,7 +65,7 @@ it.each([
       ];
     h.pi.exec = async () => ({ code: 1, stdout: "", stderr: "" });
     h.ctx.cwd = cwd;
-    const parentModel = fork_turns === "1" ? getModel("anthropic", "claude-sonnet-4-5") : model;
+    const parentModel = fork_turns === "1" ? getModel("anthropic", "claude-sonnet-5-5") : model;
     h.ctx.model = parentModel;
     h.ctx.getSystemPrompt = () =>
       "PROJECT POLICY: never widen permission. SKILL POLICY: stay bounded.";

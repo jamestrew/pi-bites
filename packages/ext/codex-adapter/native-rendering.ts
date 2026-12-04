@@ -333,7 +333,7 @@ export function createNativeRendering(pi: ExtensionAPI, owned: Record<string, Re
           );
           // Child previews retain local omission information; the footer keeps an
           // expansion hint discoverable after the overall timer, including nested-only output.
-          const expansionHint = hint(theme);
+          const expansionHint = hint(theme, context);
           body.addChild({
             render(width) {
               const lines = timing.render(width);
@@ -470,13 +470,13 @@ function renderCall(call: DisplayCall, tool: Renderer | undefined, theme: Theme,
     if (call.name === "web_run" && result)
       tool.renderResult?.(result, { expanded: outer.expanded, isPartial: partial }, theme, context);
     if (error && result && !(call.name === "web_run" && outer.expanded))
-      row.addChild(detailsText(textContent(result), outer.expanded, theme, markHidden));
+      row.addChild(detailsText(textContent(result), theme, markHidden, outer));
     else if (call.name === "web_run" && !outer.expanded && result && textContent(result)) {
       markHidden();
-      row.addChild(hint(theme));
+      row.addChild(hint(theme, outer));
     }
   } else if (error && result)
-    row.addChild(detailsText(textContent(result), outer.expanded, theme, markHidden));
+    row.addChild(detailsText(textContent(result), theme, markHidden, outer));
   if (call.status === "interrupted")
     row.addChild(new Text("\n" + theme.fg("dim", "No final result retained (script ended)"), 0, 0));
   return { component: fit(row), hasHiddenContent: () => hiddenContent };
@@ -487,7 +487,8 @@ function textContent(result: AgentToolResult<unknown>) {
     .map((p) => p.text)
     .join("\n");
 }
-function detailsText(text: string, expanded: boolean, theme: Theme, onHidden: () => void) {
+function detailsText(text: string, theme: Theme, onHidden: () => void, context: Context) {
+  const { expanded } = context;
   const lines = sanitizeText(text).split("\n");
   const component = new Container();
   component.addChild(
@@ -499,14 +500,16 @@ function detailsText(text: string, expanded: boolean, theme: Theme, onHidden: ()
   );
   if (!expanded && lines.length > 8) {
     onHidden();
-    component.addChild(hint(theme));
+    component.addChild(hint(theme, context));
   }
   return component;
 }
-function hint(theme: Theme) {
+function hint(theme: Theme, context: Partial<Pick<Context, "keyHint">>) {
   let label: string;
   try {
-    label = keyHint("app.tools.expand", "to expand");
+    label =
+      context.keyHint?.("app.tools.expand", "to expand") ??
+      keyHint("app.tools.expand", "to expand");
   } catch {
     label = "ctrl+o to expand";
   }

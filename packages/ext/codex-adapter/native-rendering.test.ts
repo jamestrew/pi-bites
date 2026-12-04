@@ -11,6 +11,11 @@ import {
 import { createNativeRendering } from "./native-rendering.js";
 import { setup, textOf } from "./test/native-session.js";
 
+const renderKeybindings = {
+  keyText: () => "ctrl+o",
+  keyHint: (_key: string, description: string) => `ctrl+o ${description}`,
+};
+
 test("native renderer restores command/patch/error rows, image fallback and script-only output", async () => {
   const h = await setup();
   const script = await h.run(`text('standalone');`);
@@ -41,6 +46,7 @@ test("native renderer restores command/patch/error rows, image fallback and scri
         expanded,
         showImages: false,
         durationMs: undefined,
+        ...renderKeybindings,
         outputPad: 1,
         isError: result.isError,
       },
@@ -102,6 +108,7 @@ function rendered(
       expanded,
       showImages: false,
       durationMs: undefined,
+      ...renderKeybindings,
       outputPad: 1,
       ...context,
     },
@@ -111,6 +118,7 @@ function rendered(
 }
 
 test("native hybrid shows commands and their outputs without script emission, with native JS and statuses", async () => {
+  initTheme("dark");
   const h = await setup();
   const code = `await Promise.all([tools.exec_command({cmd:'printf first',login:false}),tools.exec_command({cmd:'true',login:false}),tools.exec_command({cmd:'printf failed; exit 7',login:false})]);`;
   const end = await h.run(code);
@@ -374,6 +382,7 @@ test("hybrid redraws keep native output/error caches separate across partial, fi
       expanded,
       showImages: false,
       durationMs: undefined,
+      ...renderKeybindings,
       outputPad: 1,
     });
     previous = component;
@@ -439,6 +448,7 @@ test("hybrid caches idle redraws but rerenders on resize and invalidation", asyn
       expanded: false,
       showImages: false,
       durationMs: undefined,
+      ...renderKeybindings,
       outputPad: 1,
     },
   );
@@ -559,6 +569,7 @@ test("nested timing stays independent through parallel partials, completion and 
     durationMs: 9876,
     state: {},
     expanded: false,
+    ...renderKeybindings,
     outputPad: 1,
   };
   const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
@@ -913,9 +924,12 @@ test("nested-only shell, error, web and patch previews keep an expansion hint be
   });
   for (const end of [shell, patched, restored("custom"), restored("web_run")]) {
     for (const expanded of [false, true]) {
-      const lines = rendered(h, end, expanded, 200, plainTheme, { durationMs: 4321 });
+      const lines = rendered(h, end, expanded, 200, plainTheme, {
+        durationMs: 4321,
+        keyHint: (_key: string, description: string) => `alt+e ${description}`,
+      });
       expect(lines.join("\n")).toContain("Took 4.3s");
-      expect(lines.at(-1)).toContain(expanded ? "Took 4.3s" : "to expand");
+      expect(lines.at(-1)).toContain(expanded ? "Took 4.3s" : "alt+e to expand");
     }
   }
   expect(

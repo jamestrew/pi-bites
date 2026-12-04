@@ -107,7 +107,9 @@ describe("buildContextBreakdown", () => {
         },
       ],
     };
-    const systemPrompt = `${options.customPrompt}\n\n${options.appendSystemPrompt}\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n<project_instructions path="/tmp/project/AGENTS.md">\nRun bun check.\n</project_instructions>\n\n</project_context>\n${formatSkillsForPrompt(options.skills ?? [])}\nCurrent working directory: /tmp/project`;
+    const skillPrompt = formatSkillsForPrompt(options.skills ?? []);
+    const skillTokens = Math.ceil(skillPrompt.length / 4);
+    const systemPrompt = `${options.customPrompt}\n\n${options.appendSystemPrompt}\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n<project_instructions path="/tmp/project/AGENTS.md">\nRun bun check.\n</project_instructions>\n\n</project_context>\n${skillPrompt}\nCurrent working directory: /tmp/project`;
 
     const result = buildContextBreakdown({
       total: 246,
@@ -128,7 +130,7 @@ describe("buildContextBreakdown", () => {
         tokens: 23,
         details: [{ label: "/tmp/project/AGENTS.md", tokens: 23 }],
       },
-      { label: "Skills", tokens: 126, details: [{ label: "review", tokens: 126 }] },
+      { label: "Skills", tokens: skillTokens, details: [{ label: "review", tokens: skillTokens }] },
       { label: "Messages", tokens: 50 },
     ]);
   });
@@ -163,13 +165,11 @@ describe("buildContextBreakdown", () => {
         },
       ],
     };
+    const skillPrompt = formatSkillsForPrompt(options.skills ?? []);
     const result = buildContextBreakdown({
       total: 100,
       window: 1_000,
-      systemPrompt: formatSkillsForPrompt(options.skills ?? []).replace(
-        "Use the read tool",
-        "Use exec",
-      ),
+      systemPrompt: skillPrompt.replace("Use the read tool", "Use exec"),
       options,
       tools: [],
       activeTools: [],
@@ -177,7 +177,7 @@ describe("buildContextBreakdown", () => {
     });
 
     expect(result.parts.find((part) => part.label === "Skills")?.details).toEqual([
-      { label: "review", tokens: 126 },
+      { label: "review", tokens: Math.ceil(skillPrompt.length / 4) },
     ]);
   });
 

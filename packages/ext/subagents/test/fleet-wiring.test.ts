@@ -405,7 +405,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     expect(ui.select).toHaveBeenCalledWith(
       expect.stringContaining("git push origin main"),
       ["Allow once", 'Allow for session ("git push")', "Export command", "Deny"],
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), blockedKind: "permission" },
     );
     expectStableFleetRow(ui, "git push origin main");
     expect(ui.onTerminalInput).not.toHaveBeenCalled();
@@ -581,7 +581,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     expect(ui.select).toHaveBeenCalledWith(
       expect.stringContaining("not authorized"),
       ["Allow once", 'Allow for session ("rm")', "Export command", "Deny"],
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), blockedKind: "permission" },
     );
     expect(pi.events.emit).toHaveBeenCalledWith(
       "bites:bash_gate",
@@ -767,7 +767,7 @@ describe("Fleet wiring (real extension lifecycle)", () => {
     expect(ui.select).toHaveBeenCalledWith(
       expect.stringContaining("needs human approval"),
       ["Allow once", 'Allow for session ("rm")', "Export command", "Deny"],
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), blockedKind: "permission" },
     );
     expect(review).toHaveBeenCalledTimes(2);
     expect(request.subagentContext).not.toContain('user: "The human approved');

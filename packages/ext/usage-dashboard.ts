@@ -776,7 +776,7 @@ function fitCell(s: string, len: number, align: "left" | "right" = "left"): stri
   return align === "right" ? padLeft(truncated, len) : padRight(truncated, len);
 }
 
-function clampLines(lines: string[], width: number): string[] {
+function clampLines(lines: readonly string[], width: number): string[] {
   return lines.map((line) => truncateToWidth(line, Math.max(width, 0)));
 }
 

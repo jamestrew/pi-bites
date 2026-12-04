@@ -80,7 +80,7 @@ describe("bash gate tool_call", () => {
     expect(ui.select).toHaveBeenCalledWith(
       expect.stringContaining("Needs approval"),
       ["Allow once", 'Allow for session ("deploy")', "Export command", "Deny"],
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), blockedKind: "permission" },
     );
   });
 
@@ -302,7 +302,7 @@ describe("bash gate tool_call", () => {
     expect(ui.select).toHaveBeenCalledWith(
       expect.stringContaining("removes files outside the requested build directory"),
       ["Allow once", 'Allow for session ("rm")', "Export command", "Deny"],
-      { signal: expect.any(AbortSignal) },
+      { signal: expect.any(AbortSignal), blockedKind: "permission" },
     );
   });
 
