@@ -73,9 +73,10 @@ bun scripts/automode-report.ts --mark-unnecessary ID
 The mark labels the original verdict and leaves command permissions as they were.
 The report counts one mark per denial. It lists unmarked denials as unlabeled.
 
-To capture denial traces, set `PI_BITES_AUTOMODE_DENIAL_TRACES=1` when starting
-Pi. `--no-session` disables trace capture for that session. Copy the decision ID
-from `recentDenials` and run:
+Pi Bites captures denial traces by default in persisted sessions. Set
+`PI_BITES_AUTOMODE_DENIAL_TRACES=0` when starting Pi to disable trace capture,
+or use `--no-session` for an in-memory session. To inspect a trace, copy the
+decision ID from `recentDenials` and run:
 
 ```sh
 bun scripts/automode-report.ts --show-denial ID

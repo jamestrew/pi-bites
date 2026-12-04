@@ -151,6 +151,7 @@ function createAuthorizationIntegrationHarness() {
     ui: { input: vi.fn(), notify: vi.fn(), select: vi.fn(), setStatus: vi.fn() },
     sessionManager: {
       getSessionId: () => "integrated-session",
+      getSessionFile: () => undefined,
       getCwd: () => "/repo",
       buildContextEntries: () => contextEntries,
       buildSessionProjection() {

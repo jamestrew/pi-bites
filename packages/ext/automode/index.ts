@@ -153,7 +153,7 @@ export default function registerAutoMode(
       const rounds: ReviewerRound[] | undefined =
         persistUsage &&
         telemetryId &&
-        process.env.PI_BITES_AUTOMODE_DENIAL_TRACES === "1" &&
+        process.env.PI_BITES_AUTOMODE_DENIAL_TRACES !== "0" &&
         sessionManager.getSessionFile()
           ? []
           : undefined;

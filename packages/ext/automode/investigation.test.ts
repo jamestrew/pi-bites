@@ -60,10 +60,10 @@ function readFixture() {
   return { ...harness, root, request };
 }
 
-test("a local denial trace captures each reviewer request and the final assessment", async () => {
+test("by default a local denial trace captures each reviewer request and the final assessment", async () => {
   const { root, controller, ctx, request } = readFixture();
   vi.stubEnv("PI_CODING_AGENT_DIR", root);
-  vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", "1");
+  vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", undefined);
   writeFileSync(join(root, "script.py"), "print('trace evidence')");
   const id = randomUUID();
   complete.mockImplementationOnce(async () => {
@@ -103,17 +103,17 @@ test("a local denial trace captures each reviewer request and the final assessme
 });
 
 test.each([
-  { optIn: undefined, outcome: "deny", telemetryId: randomUUID() },
-  { optIn: "1", outcome: "allow", telemetryId: randomUUID() },
-  { optIn: "1", outcome: "deny", telemetryId: undefined },
-  { optIn: "1", outcome: "deny", telemetryId: randomUUID(), inMemory: true },
+  { traceSetting: "0", outcome: "deny", telemetryId: randomUUID() },
+  { traceSetting: undefined, outcome: "allow", telemetryId: randomUUID() },
+  { traceSetting: undefined, outcome: "deny", telemetryId: undefined },
+  { traceSetting: undefined, outcome: "deny", telemetryId: randomUUID(), inMemory: true },
 ] as const)(
-  "trace writes require opt-in, a persisted session, a decision ID, and a denial (%j)",
+  "trace writes require capture to be enabled, a persisted session, a decision ID, and a denial (%j)",
   async (row) => {
     const { root, controller, ctx, request } = readFixture();
     if ("inMemory" in row) ctx.sessionManager.getSessionFile = () => undefined;
     vi.stubEnv("PI_CODING_AGENT_DIR", root);
-    vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", row.optIn);
+    vi.stubEnv("PI_BITES_AUTOMODE_DENIAL_TRACES", row.traceSetting);
     vi.mocked(appendLocalRecords).mockClear();
     complete.mockResolvedValueOnce(response(JSON.stringify({ outcome: row.outcome })));
     await controller.review(
