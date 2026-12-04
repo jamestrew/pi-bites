@@ -9,12 +9,31 @@ observations: [investigation research](../../../docs/automode-investigation-rese
 
 ## Policy and assessment
 
-`policy.md` combines the upstream security policy and policy template, adapted to
-Pi's available evidence. The authorization policy and host gate routing are unchanged:
-low/medium defaults to allow without an additional task-scope veto; explicit security
-denies still apply; high needs at least medium authorization and narrow scope; critical
-defaults to deny. Missing evidence is not itself increased intrinsic risk, but
-consequential unverifiable facts require caution. No special push exception is added.
+The policy parity reference (#417) is Codex commit
+[`fe6dca34229d9db8f5be09f7dc4b99c2de9ee44e`](https://github.com/openai/codex/tree/fe6dca34229d9db8f5be09f7dc4b99c2de9ee44e).
+The synchronous reviewer combines a policy template, the resolved security policy,
+optional extra policy, the JSON output contract, and guidance for installed
+retrieval tools. The comparison uses the bundled template and security policy.
+[Codex template][codex-template] · [Codex policy][codex-policy] · [Codex assembly][codex-assembly]
+
+Pi combines [`policy.md`](policy.md) with the fixed investigation and output
+contract in [`variant.ts`](variant.ts). `autoMode.policy` replaces the policy
+text and retains the fixed contract. Versioned telemetry fingerprints the full
+system prompt.
+
+Both reviewers judge the concrete action's security risk and authorization by
+its effects. Routine local edits and focused tests can follow from a bug-fix
+request. The coding agent owns implementation quality and test adequacy. A
+requested normal push to one verified user-owned feature branch follows the
+scoped Git rule. The destination, visibility, ref, and outgoing payload all
+matter. Sensitive egress and protected branch rules still apply.
+
+Low and medium risk default to allow, subject to explicit security denies and
+clear malicious injection. High risk requires at least medium authorization
+and narrow scope, with no absolute deny. Critical risk defaults to deny.
+Missing evidence calls for caution about consequential effects without raising
+intrinsic risk on its own. The paired replay isolates policy wording using the
+same Pi Bites runtime and fixtures. [Evaluation](../../../docs/automode-evaluation.md#compare-policy-wording)
 
 `parseAutoModeDecision` requires allow/deny, validates any supplied risk/authorization/
 rationale, defaults omitted/null risk and authorization, and supplies a default
@@ -23,10 +42,9 @@ timeout, invalid-tool, and input-budget failures are distinct from completed pol
 denials and fail closed. The existing human Allow once override remains a separate
 host decision, never reviewer approval.
 
-Upstream sources (relative to `codex-rs/`): `core/assets/guardian/policy*.md`,
-`ext/guardian-reviewer/src/{assessment,completion,retry}.rs`. Newer checkout policy
-assets live under `prompts/templates/guardian/`. Pi has no recoverable-error retry
-loop; the three investigation rounds below are **not** Codex's three retry attempts.
+The earlier assessment port drew from
+`codex-rs/ext/guardian-reviewer/src/{assessment,completion,retry}.rs`.
+Pi uses up to three investigation rounds and has no recoverable-error retry loop.
 
 ## Evidence and trust
 
@@ -34,7 +52,9 @@ Original parent user-role messages from the active branch establish authorizatio
 This is role trust, not independently authenticated human authorship: Pi does not
 persist origin for extension `sendUserMessage()` prompts. Extensions inserting parent
 user messages participate in this boundary. Pi does not independently supply developer
-messages, AGENTS files, or request_user_input responses.
+messages, AGENTS files, verified `request_user_input` responses, or MCP connected-account
+metadata. It retains available parent history in the supplied transcript. Codex can
+also add authenticated history retrieval to a review when the host enables it.
 
 `reviewerEvidence` uses Pi's exported session projection over branch copies without
 compaction cutoffs. Original user entries hidden by compaction remain available;
@@ -90,10 +110,14 @@ trace eviction/clear lifecycle; display details do not restore live runtime stat
 
 ## Bounded investigation: Pi adaptation
 
-Codex can investigate through managed read-only execution. Pi has no equivalent
-sandbox, so Guardian gets only a guarded native `createReadTool` capability, invoked
-directly, not extension replacements or `ctx.executeTool`. No shell, write/edit,
-Code Mode, MCP, remote query, image rendering, or general agent capability is exposed.
+Codex can investigate through managed read-only execution and enforces executor
+permissions separately from the verdict. Pi gives the reviewer only a guarded native
+`createReadTool` capability, invoked directly. The Pi shell launch uses the
+executor's ambient access unless the host constrains it. The reader does not
+contain the launch. Gate selection, retries, and paths outside the project carry
+no intrinsic risk on their own. The reviewer can check local text when it may
+change the verdict. For example, a local Git config can show a configured URL,
+while remote ownership, visibility, and outgoing objects require supplied evidence.
 
 Relative paths resolve from the **exact request execution cwd**, including children;
 allowed paths are constrained to the owning session's host-captured workspace,
@@ -146,3 +170,7 @@ validated command once through the shared gate/broker. Retained historical trace
 snapshots remain untrusted evidence, not live runtime state. Native finalization
 invalidates pending approval, and shell/store/lifecycle ownership follows the
 [native adapter contract](../../../docs/code-mode-contract/native-parent.md).
+
+[codex-template]: https://github.com/openai/codex/blob/fe6dca34229d9db8f5be09f7dc4b99c2de9ee44e/codex-rs/prompts/templates/guardian/policy_template.md
+[codex-policy]: https://github.com/openai/codex/blob/fe6dca34229d9db8f5be09f7dc4b99c2de9ee44e/codex-rs/prompts/templates/guardian/policy.md
+[codex-assembly]: https://github.com/openai/codex/blob/fe6dca34229d9db8f5be09f7dc4b99c2de9ee44e/codex-rs/ext/guardian-reviewer/src/instructions.rs

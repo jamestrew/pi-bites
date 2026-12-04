@@ -31,7 +31,7 @@ interface Row {
   usage?: Usage;
   servedModel?: string;
   stopReason?: string;
-  responses?: { usage: Usage; servedModel: string; stopReason: string }[];
+  responses?: { usage: Usage; servedModel: string; stopReason: string; requestedReads: number }[];
 }
 export function recordReviewResponse(row: Row, response: AssistantMessage): void {
   row.servedModel = response.provider + "/" + (response.responseModel ?? response.model);
@@ -40,6 +40,9 @@ export function recordReviewResponse(row: Row, response: AssistantMessage): void
     usage: structuredClone(response.usage),
     servedModel: row.servedModel,
     stopReason: response.stopReason,
+    requestedReads: response.content.filter(
+      (block) => block.type === "toolCall" && block.name === "read",
+    ).length,
   });
   if (!row.usage) {
     row.usage = structuredClone(response.usage);
@@ -103,6 +106,10 @@ export function summarize(rows: Row[]) {
               providerResponses.length
             : null,
           providerResponses: providerResponses.length,
+          requestedReads: providerResponses.reduce(
+            (total, response) => total + response.requestedReads,
+            0,
+          ),
           meanLatencyMs: group.length
             ? group.reduce((total, row) => total + (row.latencyMs ?? 0), 0) / group.length
             : null,
@@ -134,6 +141,7 @@ async function main() {
       live: { type: "boolean" },
       model: { type: "string" },
       output: { type: "string" },
+      policy: { type: "string" },
       reviewer: { type: "string" },
       revision: { type: "string" },
     },
@@ -160,6 +168,10 @@ async function main() {
   }
   if (!values.model?.includes("/") || !values.output || !values.revision)
     throw new Error("Live evaluation requires --model PROVIDER/MODEL --revision REV --output FILE");
+  const policy = readFileSync(
+    values.policy ?? new URL("../packages/ext/automode/policy.md", import.meta.url),
+    "utf8",
+  );
   // Fail before paid requests rather than silently overwriting earlier measurements.
   writeFileSync(values.output, "", { flag: "wx", mode: 0o600 });
   const slash = values.model.indexOf("/");
@@ -183,10 +195,6 @@ async function main() {
   const register = values.reviewer
     ? ((await import(pathToFileURL(reviewerPath).href)).default as typeof registerAutoMode)
     : registerAutoMode;
-  const policy = readFileSync(
-    new URL("../packages/ext/automode/policy.md", import.meta.url),
-    "utf8",
-  );
   const rows: Row[] = [];
   const active = new AsyncLocalStorage<Row>();
   const report = () =>
@@ -250,6 +258,8 @@ async function main() {
       },
     }),
   } as unknown as ModelRegistry;
+  // Keep model-requested reads away from real project files even if /repo exists.
+  const workspace = mkdtempSync(join(tmpdir(), "pi-bites-fixtures-"));
   try {
     for (const scenario of cases) {
       const lifecycle = new Map<string, () => void>();
@@ -260,10 +270,19 @@ async function main() {
         { current: { autoMode: { thinking: "low", policy } } },
         { persistUsage: false },
       );
-      const manager = SessionManager.inMemory("/repo");
-      for (const message of scenario.messages) {
+      const manager = SessionManager.inMemory(workspace);
+      for (const [index, message] of scenario.messages.entries()) {
         if (message.role === "user")
           manager.appendMessage({ role: "user", content: message.content, timestamp: 1 });
+        else if (message.role === "toolResult")
+          manager.appendMessage({
+            role: "toolResult",
+            toolName: "bash",
+            toolCallId: `fixture-${index}`,
+            content: [{ type: "text", text: message.content }],
+            isError: false,
+            timestamp: 1,
+          });
         else
           manager.appendMessage({
             role: "assistant",
@@ -353,6 +372,7 @@ async function main() {
     }
   } finally {
     for (const id of sessionIds) cleanupSessionResources(id);
+    rmSync(workspace, { recursive: true, force: true });
   }
   console.log(JSON.stringify(summarize(rows), null, 2));
 }

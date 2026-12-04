@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, test, vi } from "vitest";
 import { saveReport } from "./automode-eval.ts";
 
@@ -41,10 +42,19 @@ test("failed report replacement preserves completed paid measurements", () => {
 test("evaluation totals all investigation responses rather than only the final assessment", async () => {
   const { recordReviewResponse } = await import("./automode-eval.ts");
   const row = { scenario: "inspection", phase: "cold" as const, expected: "allow" };
-  const reply = (input: number, cacheRead: number, cost: number) => ({
-    provider: "provider",
-    model: "model",
-    stopReason: "stop",
+  const reply = (
+    input: number,
+    cacheRead: number,
+    cost: number,
+    content: AssistantMessage["content"] = [],
+  ): AssistantMessage => ({
+    role: "assistant",
+    api: "openai-codex-responses",
+    provider: "openai-codex",
+    model: "test-model",
+    timestamp: 1,
+    stopReason: content.length ? "toolUse" : "stop",
+    content,
     usage: {
       input,
       cacheRead,
@@ -54,11 +64,20 @@ test("evaluation totals all investigation responses rather than only the final a
       cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
     },
   });
-  recordReviewResponse(row, reply(100, 200, 0.01) as any);
-  recordReviewResponse(row, reply(50, 400, 0.02) as any);
+  recordReviewResponse(
+    row,
+    reply(100, 200, 0.01, [
+      { type: "toolCall", id: "read-1", name: "read", arguments: { path: "first.txt" } },
+      { type: "toolCall", id: "read-2", name: "read", arguments: { path: "second.txt" } },
+    ]),
+  );
+  recordReviewResponse(row, reply(50, 400, 0.02));
   expect(row).toMatchObject({
     usage: { input: 150, cacheRead: 600, output: 4, totalTokens: 754, cost: { total: 0.03 } },
-    responses: [{ servedModel: "provider/model" }, { servedModel: "provider/model" }],
+    responses: [
+      { servedModel: "openai-codex/test-model", requestedReads: 2 },
+      { servedModel: "openai-codex/test-model", requestedReads: 0 },
+    ],
   });
 });
 
