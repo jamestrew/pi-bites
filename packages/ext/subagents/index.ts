@@ -34,6 +34,7 @@ export function createSubagents(
   bashGate?: Pick<BashGateController, "isYolo">,
   getAllowedTools: () => string[] = () => pi.getActiveTools(),
   getSettings: (cwd: string) => SubagentsSettings = (cwd) => loadConfig(cwd).subagents ?? {},
+  { fleetUI = true }: { fleetUI?: boolean } = {},
 ) {
   // ---- Register custom notification renderers ----
   registerSubagentMessageRenderer(pi);
@@ -397,7 +398,7 @@ export function createSubagents(
   pi.events.emit("subagents:ready", {});
 
   // Compact, read-only status above the editor.
-  fleet = new FleetList(manager);
+  fleet = new FleetList(manager, fleetUI);
 
   // Persist queued parent deliveries before aborting children and tearing down.
   pi.on("session_shutdown", async () => {
@@ -422,9 +423,11 @@ export function createSubagents(
   // ---- Model defaults ----
   let modelDefaults: Pick<SubagentsSettings, "defaultModel" | "defaultReasoningEffort"> = {};
   // Grab UI context from first tool execution.
-  pi.on("tool_execution_start", async (_event, ctx) => {
-    fleet.setUICtx(ctx.ui);
-  });
+  if (fleetUI) {
+    pi.on("tool_execution_start", async (_event, ctx) => {
+      fleet.setUICtx(ctx.ui);
+    });
+  }
 
   operations = new SubagentController(
     pi,

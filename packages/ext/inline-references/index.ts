@@ -54,15 +54,16 @@ export function parseInlineReferences(text: string): InlineReference[] {
 
 export default function registerInlineReferences(
   pi: ExtensionAPI,
-  options: { files?: boolean; skillsAndPrompts?: boolean } = {},
+  options: { files?: boolean; skillsAndPrompts?: boolean; terminalUI?: boolean } = {},
 ) {
-  if (options.skillsAndPrompts !== false) registerDollarAutocomplete(pi);
+  if (options.terminalUI !== false && options.skillsAndPrompts !== false)
+    registerDollarAutocomplete(pi);
   pi.registerMarkdownTransformer((markdown, context) =>
     context.messageType === "user" ? stripInlineContext(markdown) : markdown,
   );
   let editorFactory: ReturnType<ExtensionUIContext["getEditorComponent"]>;
   pi.on("session_start", (event, ctx) => {
-    if (!ctx.hasUI) return;
+    if (options.terminalUI === false || !ctx.hasUI) return;
     const current = ctx.ui.getEditorComponent();
     if (editorFactory && current === editorFactory) return;
     // Replacement/reload loads history before extension startup; changing editors drops it.

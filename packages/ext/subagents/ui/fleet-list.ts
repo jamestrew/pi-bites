@@ -59,7 +59,10 @@ export class FleetList {
   /** Unread mail counts for visible agents; mail does not keep a finished row alive. */
   private pendingMail = new Map<string, number>();
 
-  constructor(private manager: AgentManager) {}
+  constructor(
+    private manager: AgentManager,
+    private hasFleetUI = true,
+  ) {}
 
   // ---- Lifecycle ----
 
@@ -79,7 +82,7 @@ export class FleetList {
 
   /** Ensure the re-render timer is running (called when an agent spawns). */
   ensureTimer(): void {
-    if (!this.timer) this.timer = setInterval(() => this.update(), TICK_MS);
+    if (this.hasFleetUI && !this.timer) this.timer = setInterval(() => this.update(), TICK_MS);
   }
 
   setPendingMail(id: string, count: number): void {

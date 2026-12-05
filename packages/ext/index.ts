@@ -47,6 +47,9 @@ export default async function (pi: ExtensionAPI) {
   const isSubagent = getActiveSubagent() != null;
   const cliArgs = isSubagent ? undefined : parseArgs(process.argv.slice(2));
   const isNonInteractive = process.argv.some((arg) => arg === "--print" || arg === "-p");
+  // A T3 terminal can also launch interactive Pi. The injected bridge identifies the RPC host.
+  const isT3Rpc = cliArgs?.mode === "rpc" && Boolean(process.env.T3_PI_MCP_EXTENSION_PATH);
+  const terminalUI = !isNonInteractive && !isT3Rpc;
 
   // Load config eagerly at startup to resolve the disable list.
   // Extensions are registered once at load time, so this must happen before
@@ -77,6 +80,7 @@ export default async function (pi: ExtensionAPI) {
           bashGate,
           getAllowedTools,
           () => configRef.current.subagents ?? {},
+          { fleetUI: !isT3Rpc },
         );
   subagents?.registerTools();
   codexAdapter = disabled.has("codexAdapter")
@@ -97,18 +101,19 @@ export default async function (pi: ExtensionAPI) {
   if (isSubagent) return;
 
   if (!disabled.has("view")) registerView(pi);
-  if (!isNonInteractive && !disabled.has("sessionTracker"))
+  if (terminalUI && !disabled.has("sessionTracker"))
     registerSessionTracker(pi, configRef, autoMode);
-  if (!isNonInteractive && !disabled.has("footer")) registerFooter(pi);
+  if (terminalUI && !disabled.has("footer")) registerFooter(pi);
   if (!isNonInteractive && !disabled.has("statusline")) registerStatusline(pi, configRef);
   if (!isNonInteractive && !disabled.has("tokenCount")) registerTokenCount(pi);
-  if (!isNonInteractive && !disabled.has("usageDashboard")) registerUsageDashboard(pi);
-  if (!isNonInteractive && !disabled.has("fzf")) registerFzfFileSearch(pi);
+  if (terminalUI && !disabled.has("usageDashboard")) registerUsageDashboard(pi);
+  if (terminalUI && !disabled.has("fzf")) registerFzfFileSearch(pi);
   if (!disabled.has("promptNormalization")) registerPromptNormalization(pi);
   if (!disabled.has("atMentionContext") || !disabled.has("skillPromptReferences"))
     registerInlineReferences(pi, {
       files: !disabled.has("atMentionContext"),
       skillsAndPrompts: !disabled.has("skillPromptReferences"),
+      terminalUI: !isT3Rpc,
     });
   if (!isNonInteractive && !disabled.has("notifications"))
     registerNotifications(pi, configRef, autoMode);
@@ -119,7 +124,7 @@ export default async function (pi: ExtensionAPI) {
       previewCodexPrompt?.(prompt, ctx.model, ctx.getSystemPromptOptions()) ?? prompt;
     return previewPonytailPrompt?.(withCodex) ?? withCodex;
   };
-  if (!isNonInteractive && !disabled.has("context"))
+  if (terminalUI && !disabled.has("context"))
     registerContext(pi, previewSystemPrompt, codexAdapter?.previewTools);
-  registerBitesCommands(pi);
+  if (!isT3Rpc) registerBitesCommands(pi);
 }

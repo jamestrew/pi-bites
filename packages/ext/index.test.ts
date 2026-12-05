@@ -131,6 +131,7 @@ async function loadExtension(
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetModules();
 });
@@ -152,6 +153,7 @@ describe("extension entrypoint", () => {
         loaded.bashGate,
         expect.any(Function),
         expect.any(Function),
+        { fleetUI: true },
       );
       expect(loaded.registerSpies.get("./ponytail/index.js")).toHaveBeenCalledTimes(1);
       expect(loaded.registerSpies.get("./codex-adapter/index.js")).toHaveBeenCalledWith(
@@ -173,6 +175,41 @@ describe("extension entrypoint", () => {
         }),
       ).toBe("ponytail:codex:base");
       expect(loaded.registerBitesCommands).toHaveBeenCalledTimes(1);
+    } finally {
+      loaded.restoreArgv();
+    }
+  });
+
+  test("omits terminal UI but keeps tools and status in a T3 RPC session", async () => {
+    vi.stubEnv("T3_PI_MCP_EXTENSION_PATH", "/tmp/t3-bridge.ts");
+    const loaded = await loadExtension({ argv: ["--mode", "rpc"] });
+    try {
+      for (const module of [
+        "./session-tracker/index.js",
+        "./footer/index.js",
+        "./usage-dashboard.js",
+        "./file-search/index.js",
+        "./context.js",
+      ] as const) {
+        expect(loaded.registerSpies.get(module)).not.toHaveBeenCalled();
+      }
+      expect(loaded.registerBitesCommands).not.toHaveBeenCalled();
+      for (const module of [
+        "./statusline.js",
+        "./token-count/index.js",
+        "./automode/index.js",
+        "./bash-gate/index.js",
+        "./tools.js",
+      ] as const) {
+        expect(loaded.registerSpies.get(module)).toHaveBeenCalledTimes(1);
+      }
+      expect(loaded.registerSpies.get("./inline-references/index.js")).toHaveBeenCalledWith(
+        loaded.pi,
+        { files: true, skillsAndPrompts: true, terminalUI: false },
+      );
+      const subagents = loaded.registerSpies.get("./subagents/index.js")!;
+      expect(subagents.mock.calls[0]?.[5]).toEqual({ fleetUI: false });
+      expect(subagents.mock.results[0]?.value.registerTools).toHaveBeenCalledTimes(1);
     } finally {
       loaded.restoreArgv();
     }
@@ -237,7 +274,7 @@ describe("extension entrypoint", () => {
       try {
         expect(loaded.registerSpies.get("./inline-references/index.js")).toHaveBeenCalledWith(
           loaded.pi,
-          { files, skillsAndPrompts },
+          { files, skillsAndPrompts, terminalUI: true },
         );
       } finally {
         loaded.restoreArgv();
